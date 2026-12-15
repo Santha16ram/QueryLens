@@ -9,9 +9,15 @@ export function sendSuccess(
   });
 }
 
-export function sendError(res, { message, statusCode = 500 }) {
+export function sendError(res, { message, statusCode = 500, details }) {
+  const error = { message };
+
+  if (details?.length) {
+    error.details = details;
+  }
+
   return res.status(statusCode).json({
     success: false,
-    error: { message },
+    error,
   });
 }

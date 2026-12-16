@@ -2,6 +2,7 @@ import app from './app.js';
 import mongoose from 'mongoose';
 import { connectApplicationDatabase } from './config/database.js';
 import { config, validateRuntimeConfig } from './config/env.js';
+import { targetConnectionManager } from './services/atlasTargetConnection.js';
 
 async function startServer() {
   validateRuntimeConfig();
@@ -20,13 +21,23 @@ async function startServer() {
     isShuttingDown = true;
     console.log(`${signal} received; closing QueryLens API.`);
     server.close(async (serverError) => {
-      try {
-        await mongoose.disconnect();
-        if (serverError) {
-          throw serverError;
-        }
-      } catch (error) {
-        console.error('Failed to close the QueryLens API cleanly.', error);
+      const cleanupResults = await Promise.allSettled([
+        targetConnectionManager.closeAll(),
+        mongoose.disconnect(),
+      ]);
+      const cleanupErrors = cleanupResults
+        .filter((result) => result.status === 'rejected')
+        .map((result) => result.reason);
+
+      if (serverError) {
+        cleanupErrors.push(serverError);
+      }
+
+      if (cleanupErrors.length) {
+        console.error(
+          'Failed to close the QueryLens API cleanly.',
+          new AggregateError(cleanupErrors),
+        );
         process.exitCode = 1;
       }
     });

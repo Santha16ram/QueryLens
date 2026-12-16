@@ -52,6 +52,7 @@ npm --prefix client run build
 | `JWT_SECRET` | Secret of at least 32 bytes used to sign tokens | Generate a unique secret |
 | `JWT_EXPIRES_IN` | JWT lifetime accepted by `jsonwebtoken` | `1h` |
 | `BCRYPT_SALT_ROUNDS` | bcrypt work factor (10–15) | `12` |
+| `ATLAS_TEST_URI` | Optional local-only Atlas URI for the live integration test | Leave empty unless testing |
 
 Never commit `.env` files. The example files contain local development values
 only; replace them with deployment-specific configuration when deploying.
@@ -150,3 +151,85 @@ Successful response:
 
 Invalid or expired tokens return `401`; invalid request fields return `400`;
 duplicate registration returns `409`.
+
+## External MongoDB Atlas connections
+
+Target connections use the official MongoDB Node.js Driver and are entirely
+separate from Mongoose and `MONGO_URI`. Authenticated connection endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/connections/test` | Test and register a target connection. JSON body: `{ "uri": "mongodb+srv://..." }` |
+| `GET` | `/api/v1/connections/databases` | List databases |
+| `GET` | `/api/v1/connections/collections?database=<name>` | List collections |
+| `GET` | `/api/v1/connections/indexes?database=<name>&collection=<name>` | Inspect indexes |
+| `DELETE` | `/api/v1/connections/current` | Close the current target connection |
+
+Send `Authorization: Bearer <token>` on every request. The test endpoint only
+accepts SRV URIs with a host under `mongodb.net`, verifies all SRV targets
+resolve to public unicast IP addresses, enforces TLS certificate validation,
+then verifies the connection with a ping before keeping it. Responses never
+include the supplied URI or credentials. The app only issues metadata reads
+after connection (database listing, collection listing, index listing).
+
+One target connection per user and 100 total process-local target connections
+are allowed. Connections close after 15 minutes without activity and when the
+API receives a graceful shutdown signal. Driver connection, server-selection,
+socket, and wait-queue timeouts are bounded. Configure the Atlas network access
+list to permit only the backend's egress IPs; the target database user's roles
+should be read-only.
+
+The connection manager is intentionally in memory. On Render restarts or
+deployments, all active connections are lost and users must reconnect. With
+multiple server instances, each instance has independent connection state, so
+subsequent requests may reach an instance that does not own the connection.
+Use a single API instance for this MVP, or add connection affinity and a secure
+shared connection broker before scaling. DNS is checked before connecting, but
+DNS checks cannot eliminate rebinding between validation and the driver's own
+SRV resolution; production deployments should additionally enforce outbound
+network egress restrictions.
+
+### Connection endpoint examples
+
+```http
+POST /api/v1/connections/test
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "uri": "mongodb+srv://<user>:<password>@cluster0.example.mongodb.net/sample"
+}
+```
+
+Successful test response (`201`):
+
+```json
+{
+  "success": true,
+  "message": "MongoDB Atlas connection tested and registered.",
+  "data": {
+    "connected": true,
+    "idleTimeoutMs": 900000
+  }
+}
+```
+
+```http
+GET /api/v1/connections/collections?database=sample
+Authorization: Bearer <token>
+```
+
+```http
+GET /api/v1/connections/indexes?database=sample&collection=events
+Authorization: Bearer <token>
+```
+
+```http
+DELETE /api/v1/connections/current
+Authorization: Bearer <token>
+```
+
+To run the live integration test, place a test-only Atlas SRV URI in the
+ignored `server/.env` as `ATLAS_TEST_URI`, then run `npm --prefix server test`.
+That test is skipped when the variable is absent. Never use `MONGO_URI` for a
+target cluster; it is reserved for QueryLens application data.

@@ -1,0 +1,50 @@
+import { mapTargetConnectionError } from './atlasTargetConnection.js';
+
+function withTargetErrorMapping(operation) {
+  return async () => {
+    try {
+      return await operation();
+    } catch (error) {
+      throw mapTargetConnectionError(error);
+    }
+  };
+}
+
+export function createTargetDatabaseService(connectionManager) {
+  return {
+    listDatabases: (userId) =>
+      withTargetErrorMapping(async () => {
+        const client = connectionManager.getClient(userId);
+        const result = await client.db('admin').admin().listDatabases({ nameOnly: true });
+        return result.databases.map(({ name }) => ({ name }));
+      })(),
+
+    listCollections: (userId, databaseName) =>
+      withTargetErrorMapping(async () => {
+        const client = connectionManager.getClient(userId);
+        const collections = await client
+          .db(databaseName)
+          .listCollections({}, { nameOnly: true })
+          .toArray();
+        return collections.map(({ name, type }) => ({ name, type }));
+      })(),
+
+    listIndexes: (userId, databaseName, collectionName) =>
+      withTargetErrorMapping(async () => {
+        const client = connectionManager.getClient(userId);
+        const indexes = await client
+          .db(databaseName)
+          .collection(collectionName)
+          .listIndexes()
+          .toArray();
+
+        return indexes.map(({ name, key, unique, sparse, expireAfterSeconds }) => ({
+          name,
+          key,
+          ...(unique === undefined ? {} : { unique }),
+          ...(sparse === undefined ? {} : { sparse }),
+          ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
+        }));
+      })(),
+  };
+}

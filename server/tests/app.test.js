@@ -3,6 +3,8 @@ import { once } from 'node:events';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { createAuthService } from '../src/services/authService.js';
+import { AtlasTargetConnectionManager } from '../src/services/atlasTargetConnection.js';
+import { createTargetDatabaseService } from '../src/services/targetDatabaseService.js';
 import { createAuthToken } from '../src/utils/authToken.js';
 
 const testSecret = 'test-secret-with-more-than-thirty-two-characters';
@@ -41,7 +43,69 @@ const authService = createAuthService({
   expiresIn: '1h',
   saltRounds: 4,
 });
-const app = createApp({ auth: authService });
+const publicResolver = {
+  async resolveSrv() {
+    return [{ name: 'cluster0-shard-00-00.example.mongodb.net.', port: 27017 }];
+  },
+  async lookup() {
+    return [{ address: '8.8.8.8', family: 4 }];
+  },
+};
+const mockClients = [];
+
+class MockMongoClient {
+  constructor(uri, options) {
+    this.uri = uri;
+    this.options = options;
+    this.closed = false;
+    mockClients.push(this);
+  }
+
+  async connect() {
+    if (this.uri.includes('bad-auth')) {
+      const error = new Error('Authentication failed.');
+      error.code = 18;
+      throw error;
+    }
+
+    return this;
+  }
+
+  db(databaseName) {
+    return {
+      command: async () => ({ ok: 1 }),
+      admin: () => ({
+        listDatabases: async () => ({
+          databases: [{ name: 'sample' }, { name: 'analytics' }],
+        }),
+      }),
+      listCollections: () => ({
+        toArray: async () => [{ name: 'events', type: 'collection' }],
+      }),
+      collection: (collectionName) => ({
+        listIndexes: () => ({
+          toArray: async () => [
+            { name: '_id_', key: { _id: 1 } },
+            { name: `${collectionName}_createdAt`, key: { createdAt: -1 }, unique: true },
+          ],
+        }),
+      }),
+      databaseName,
+    };
+  }
+
+  async close() {
+    this.closed = true;
+  }
+}
+
+const connectionManager = new AtlasTargetConnectionManager({
+  MongoClientClass: MockMongoClient,
+  resolver: publicResolver,
+  idleTimeoutMs: 60_000,
+});
+const targetDatabaseService = createTargetDatabaseService(connectionManager);
+const app = createApp({ auth: authService, connectionManager, targetDatabaseService });
 let server;
 let baseUrl;
 
@@ -62,6 +126,15 @@ async function postJson(path, body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+function authHeaders(userId = '1') {
+  return {
+    Authorization: `Bearer ${createAuthToken(userId, {
+      secret: testSecret,
+      expiresIn: '1h',
+    })}`,
+  };
 }
 
 test('health endpoint returns the standard success response', async () => {
@@ -193,6 +266,160 @@ test('current-user endpoint rejects missing, invalid, and expired tokens', async
       error: { message },
     });
   }
+});
+
+test('connection endpoints require authentication', async () => {
+  const response = await fetch(`${baseUrl}/api/v1/connections/databases`);
+
+  assert.equal(response.status, 401);
+  assert.equal(
+    (await response.json()).error.message,
+    'A Bearer authentication token is required.',
+  );
+});
+
+test('connection test registers an Atlas client without disclosing its URI', async () => {
+  const uri =
+    'mongodb+srv://test-user:test-password@cluster0.example.mongodb.net/sample?retryWrites=true';
+  const response = await fetch(`${baseUrl}/api/v1/connections/test`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uri }),
+  });
+  const responseText = await response.text();
+
+  assert.equal(response.status, 201);
+  assert.match(responseText, /"connected":true/);
+  assert.equal(responseText.includes(uri), false);
+  assert.equal(responseText.includes('test-password'), false);
+  assert.equal(mockClients.at(-1).options.tls, true);
+});
+
+test('only one active connection is allowed per user', async () => {
+  const response = await fetch(`${baseUrl}/api/v1/connections/test`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uri: 'mongodb+srv://test-user:another-password@cluster0.example.mongodb.net/sample',
+    }),
+  });
+
+  assert.equal(response.status, 409);
+  assert.equal(
+    (await response.json()).error.message,
+    'This account already has an active target connection. Disconnect it before connecting again.',
+  );
+});
+
+test('database, collection, and index endpoints expose read-only metadata', async () => {
+  const databaseResponse = await fetch(`${baseUrl}/api/v1/connections/databases`, {
+    headers: authHeaders(),
+  });
+  assert.deepEqual((await databaseResponse.json()).data.databases, [
+    { name: 'sample' },
+    { name: 'analytics' },
+  ]);
+
+  const collectionResponse = await fetch(
+    `${baseUrl}/api/v1/connections/collections?database=sample`,
+    { headers: authHeaders() },
+  );
+  assert.deepEqual((await collectionResponse.json()).data.collections, [
+    { name: 'events', type: 'collection' },
+  ]);
+
+  const indexResponse = await fetch(
+    `${baseUrl}/api/v1/connections/indexes?database=sample&collection=events`,
+    { headers: authHeaders() },
+  );
+  assert.deepEqual((await indexResponse.json()).data.indexes, [
+    { name: '_id_', key: { _id: 1 } },
+    { name: 'events_createdAt', key: { createdAt: -1 }, unique: true },
+  ]);
+});
+
+test('connection state is isolated by authenticated user', async () => {
+  users.push({
+    _id: '2',
+    name: 'Grace Hopper',
+    email: 'grace@example.com',
+    createdAt: new Date('2026-12-15T12:00:00.000Z'),
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/connections/databases`, {
+    headers: authHeaders('2'),
+  });
+
+  assert.equal(response.status, 409);
+  assert.equal(
+    (await response.json()).error.message,
+    'No active target connection. Connect to Atlas first.',
+  );
+});
+
+test('connection request rejects non-Atlas and private DNS destinations', async () => {
+  const nonAtlasResponse = await fetch(`${baseUrl}/api/v1/connections/test`, {
+    method: 'POST',
+    headers: { ...authHeaders('2'), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uri: 'mongodb+srv://user:pass@localhost/test' }),
+  });
+  assert.equal(nonAtlasResponse.status, 400);
+
+  const privateManager = new AtlasTargetConnectionManager({
+    MongoClientClass: MockMongoClient,
+    idleTimeoutMs: 60_000,
+    resolver: {
+      ...publicResolver,
+      async lookup() {
+        return [{ address: '10.0.0.1', family: 4 }];
+      },
+    },
+  });
+  const privateApp = createApp({
+    auth: authService,
+    connectionManager: privateManager,
+    targetDatabaseService: createTargetDatabaseService(privateManager),
+  });
+  const privateServer = privateApp.listen(0);
+  await once(privateServer, 'listening');
+  const clientCountBeforePrivateDnsTest = mockClients.length;
+
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${privateServer.address().port}/api/v1/connections/test`,
+      {
+        method: 'POST',
+        headers: { ...authHeaders('2'), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uri: 'mongodb+srv://test-user:test-password@cluster0.example.mongodb.net/sample',
+        }),
+      },
+    );
+
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error.message, /private or reserved/);
+    assert.equal(mockClients.length, clientCountBeforePrivateDnsTest);
+  } finally {
+    privateServer.close();
+    await once(privateServer, 'close');
+  }
+});
+
+test('disconnect closes the authenticated user connection', async () => {
+  const client = mockClients.at(-1);
+  const response = await fetch(`${baseUrl}/api/v1/connections/current`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, { disconnected: true });
+  assert.equal(client.closed, true);
+
+  const databasesResponse = await fetch(`${baseUrl}/api/v1/connections/databases`, {
+    headers: authHeaders(),
+  });
+  assert.equal(databasesResponse.status, 409);
 });
 
 test('unknown routes return the standard not-found error response', async () => {

@@ -8,6 +8,7 @@ import { createTargetDatabaseService } from '../src/services/targetDatabaseServi
 import { createQueryExecutionService } from '../src/services/queryExecutionService.js';
 import { collectionScanExplain, indexScanExplain } from './fixtures/explainPlans.js';
 import { createAuthToken } from '../src/utils/authToken.js';
+import { HttpError } from '../src/utils/httpError.js';
 
 const testSecret = 'test-secret-with-more-than-thirty-two-characters';
 const users = [];
@@ -195,11 +196,48 @@ const connectionManager = new AtlasTargetConnectionManager({
 });
 const targetDatabaseService = createTargetDatabaseService(connectionManager);
 const queryExecutionService = createQueryExecutionService(connectionManager);
+const historyReportId = '64a000000000000000000010';
+const historyApiCalls = [];
+const analysisHistoryService = {
+  async save(userId, input) {
+    historyApiCalls.push({ method: 'save', userId, input });
+    return { id: historyReportId };
+  },
+  async listHistory(userId, options) {
+    historyApiCalls.push({ method: 'list', userId, options });
+    return {
+      reports: [],
+      pagination: { ...options, totalItems: 0, totalPages: 0 },
+    };
+  },
+  async getReport(userId, id) {
+    historyApiCalls.push({ method: 'get', userId, id });
+    if (userId !== '1' || id !== historyReportId) {
+      throw new HttpError('Analysis report not found.', 404);
+    }
+    return { id, operation: 'find' };
+  },
+  async compareReports(userId, before, after) {
+    historyApiCalls.push({ method: 'compare', userId, before, after });
+    if (userId !== '1') {
+      throw new HttpError('Analysis report not found.', 404);
+    }
+    return { before: { id: before }, after: { id: after } };
+  },
+  async deleteReport(userId, id) {
+    historyApiCalls.push({ method: 'delete', userId, id });
+    if (userId !== '1' || id !== historyReportId) {
+      throw new HttpError('Analysis report not found.', 404);
+    }
+    return { id };
+  },
+};
 const app = createApp({
   auth: authService,
   connectionManager,
   targetDatabaseService,
   queryExecutionService,
+  analysisHistoryService,
 });
 let server;
 let baseUrl;
@@ -646,6 +684,7 @@ test('analyze endpoint returns the normalized server execution report', async ()
   assert.equal(body.data.timingScope, 'serverExecution');
   assert.equal(Object.hasOwn(body.data, 'networkLatencyMs'), false);
   assert.equal(body.data.indexRecommendations.status, 'candidate');
+  assert.equal(body.data.historyId, historyReportId);
   assert.deepEqual(body.data.indexRecommendations.fields, {
     equality: ['status'],
     range: [],
@@ -656,6 +695,73 @@ test('analyze endpoint returns the normalized server execution report', async ()
     createdAt: -1,
   });
   assert.match(body.data.indexRecommendations.note, /not verified optimizations/);
+});
+
+test('analysis history routes validate requests and pass authenticated owner IDs', async () => {
+  const unauthorized = await fetch(`${baseUrl}/api/v1/analysis/history`);
+  assert.equal(unauthorized.status, 401);
+
+  const historyResponse = await fetch(
+    `${baseUrl}/api/v1/analysis/history?page=2&limit=5&sortBy=executionTimeMs&sortOrder=asc`,
+    { headers: authHeaders() },
+  );
+  const historyBody = await historyResponse.json();
+  assert.equal(historyResponse.status, 200);
+  assert.deepEqual(historyBody.data.pagination, {
+    page: 2,
+    limit: 5,
+    sortBy: 'executionTimeMs',
+    sortOrder: 'asc',
+    totalItems: 0,
+    totalPages: 0,
+  });
+  assert.deepEqual(historyApiCalls.at(-1), {
+    method: 'list',
+    userId: '1',
+    options: { page: 2, limit: 5, sortBy: 'executionTimeMs', sortOrder: 'asc' },
+  });
+
+  const reportResponse = await fetch(`${baseUrl}/api/v1/analysis/${historyReportId}`, {
+    headers: authHeaders(),
+  });
+  assert.equal(reportResponse.status, 200);
+  assert.deepEqual((await reportResponse.json()).data.report, {
+    id: historyReportId,
+    operation: 'find',
+  });
+
+  const otherOwnerResponse = await fetch(`${baseUrl}/api/v1/analysis/${historyReportId}`, {
+    headers: authHeaders('2'),
+  });
+  assert.equal(otherOwnerResponse.status, 404);
+
+  const compareResponse = await fetch(
+    `${baseUrl}/api/v1/analysis/compare?before=${historyReportId}&after=64a000000000000000000011`,
+    { headers: authHeaders() },
+  );
+  assert.equal(compareResponse.status, 200);
+  assert.deepEqual(historyApiCalls.at(-1), {
+    method: 'compare',
+    userId: '1',
+    before: historyReportId,
+    after: '64a000000000000000000011',
+  });
+
+  const sameReportComparison = await fetch(
+    `${baseUrl}/api/v1/analysis/compare?before=${historyReportId}&after=${historyReportId}`,
+    { headers: authHeaders() },
+  );
+  assert.equal(sameReportComparison.status, 400);
+
+  const deleteResponse = await fetch(`${baseUrl}/api/v1/analysis/${historyReportId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  assert.equal(deleteResponse.status, 200);
+  assert.deepEqual((await deleteResponse.json()).data, {
+    id: historyReportId,
+    deleted: true,
+  });
 });
 
 test('connection request rejects non-Atlas and private DNS destinations', async () => {

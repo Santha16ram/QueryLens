@@ -316,3 +316,30 @@ an index helps. `potentiallyRedundantIndexes` only flags ordinary indexes that
 are strict prefixes of longer ordinary indexes; this is advisory and does not
 account for every workload or operational constraint. QueryLens never creates
 or deletes indexes.
+
+## Analysis history and comparison
+
+Successful calls to `POST /api/v1/queries/analyze` save the normalized report
+in the QueryLens application database and return its `historyId`. The stored
+record includes the database and collection names, operation, metric values,
+execution stages, index usage, and sanitized recommendations. Query summaries
+contain field counts and aggregation stage names only; raw filter values,
+returned documents, execution plans, and target connection strings are not
+stored. The connection label is the generic `Atlas target connection`.
+
+All history routes require a bearer token and scope every lookup, comparison,
+list, and deletion to the authenticated user:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/analysis/history?page=1&limit=20&sortBy=createdAt&sortOrder=desc` | List paginated history |
+| `GET` | `/api/v1/analysis/:id` | Fetch one owned report |
+| `GET` | `/api/v1/analysis/compare?before=<id>&after=<id>` | Compare two owned reports |
+| `DELETE` | `/api/v1/analysis/:id` | Delete one owned report |
+
+History sorting supports `createdAt`, `executionTimeMs`, `docsExamined`,
+`docsReturned`, and `keysExamined`; page sizes are capped at 100. Comparisons
+include signed metric differences, stage changes, and index usage changes.
+They do not label a query as improved: compare equivalent queries and data
+conditions, and treat lower measurements as evidence to assess rather than a
+guarantee.

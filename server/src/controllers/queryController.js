@@ -2,7 +2,11 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { analyzeExplainPlan } from '../analyzer/analyzer.js';
 import { recommendIndexes } from '../analyzer/indexRecommendations.js';
 
-export function createQueryController(queryExecutionService, targetDatabaseService) {
+export function createQueryController(
+  queryExecutionService,
+  targetDatabaseService,
+  analysisHistoryService,
+) {
   return {
     execute: async (req, res) => {
       const result = await queryExecutionService.execute(req.user.id, req.validatedQuery);
@@ -34,17 +38,22 @@ export function createQueryController(queryExecutionService, targetDatabaseServi
         req.validatedQuery.collection,
       );
       const analysis = analyzeExplainPlan(explain);
+      const report = {
+        ...analysis,
+        indexRecommendations: recommendIndexes({
+          query: req.validatedQuery,
+          analysis,
+          existingIndexes,
+        }),
+      };
+      const savedReport = await analysisHistoryService.save(req.user.id, {
+        query: req.validatedQuery,
+        analysis: report,
+      });
 
       return sendSuccess(res, {
-        data: {
-          ...analysis,
-          indexRecommendations: recommendIndexes({
-            query: req.validatedQuery,
-            analysis,
-            existingIndexes,
-          }),
-        },
-        message: 'Execution plan analyzed.',
+        data: { ...report, historyId: savedReport.id },
+        message: 'Execution plan analyzed and saved.',
       });
     },
   };

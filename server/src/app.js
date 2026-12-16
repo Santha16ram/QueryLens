@@ -8,6 +8,8 @@ import { authService } from './services/authService.js';
 import { createAuthRoutes } from './routes/authRoutes.js';
 import { createConnectionRoutes } from './routes/connectionRoutes.js';
 import { createQueryRoutes } from './routes/queryRoutes.js';
+import { createAnalysisRoutes } from './routes/analysisRoutes.js';
+import { analysisHistoryService as defaultAnalysisHistoryService } from './services/analysisHistoryService.js';
 import { sendError } from './utils/apiResponse.js';
 import healthRoutes from './routes/healthRoutes.js';
 
@@ -16,6 +18,7 @@ export function createApp({
   connectionManager,
   targetDatabaseService,
   queryExecutionService,
+  analysisHistoryService = defaultAnalysisHistoryService,
 } = {}) {
   const app = express();
 
@@ -24,7 +27,7 @@ export function createApp({
   app.use(
     cors({
       origin: config.clientOrigin,
-      methods: ['GET', 'POST', 'OPTIONS'],
+      methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
@@ -57,7 +60,12 @@ export function createApp({
       connectionManager,
       targetDatabaseService,
       queryExecutionService,
+      analysisHistoryService,
     }),
+  );
+  app.use(
+    '/api/v1/analysis',
+    createAnalysisRoutes({ authService: auth, analysisService: analysisHistoryService }),
   );
   app.use(notFoundHandler);
   app.use(errorHandler);

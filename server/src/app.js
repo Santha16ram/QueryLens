@@ -7,10 +7,16 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authService } from './services/authService.js';
 import { createAuthRoutes } from './routes/authRoutes.js';
 import { createConnectionRoutes } from './routes/connectionRoutes.js';
+import { createQueryRoutes } from './routes/queryRoutes.js';
 import { sendError } from './utils/apiResponse.js';
 import healthRoutes from './routes/healthRoutes.js';
 
-export function createApp({ auth = authService, connectionManager, targetDatabaseService } = {}) {
+export function createApp({
+  auth = authService,
+  connectionManager,
+  targetDatabaseService,
+  queryExecutionService,
+} = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -43,6 +49,10 @@ export function createApp({ auth = authService, connectionManager, targetDatabas
   app.use(
     '/api/v1/connections',
     createConnectionRoutes({ authService: auth, connectionManager, targetDatabaseService }),
+  );
+  app.use(
+    '/api/v1/queries',
+    createQueryRoutes({ authService: auth, connectionManager, queryExecutionService }),
   );
   app.use(notFoundHandler);
   app.use(errorHandler);

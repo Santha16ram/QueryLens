@@ -233,3 +233,53 @@ To run the live integration test, place a test-only Atlas SRV URI in the
 ignored `server/.env` as `ATLAS_TEST_URI`, then run `npm --prefix server test`.
 That test is skipped when the variable is absent. Never use `MONGO_URI` for a
 target cluster; it is reserved for QueryLens application data.
+
+## Read-only query execution
+
+`POST /api/v1/queries/execute` requires a bearer token and an active target
+connection. It accepts structured JSON only; there is no shell, JavaScript,
+command, or write-operation interface.
+
+Example `find` request:
+
+```http
+POST /api/v1/queries/execute
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "database": "shop",
+  "collection": "orders",
+  "operation": "find",
+  "filter": { "status": "delivered" },
+  "projection": { "customerId": 1, "createdAt": 1 },
+  "sort": { "createdAt": -1 },
+  "limit": 20
+}
+```
+
+`countDocuments` accepts `database`, `collection`, `operation`, and an optional
+`filter`. `aggregate` accepts those common names plus a read-only `pipeline`
+and optional result `limit`:
+
+```json
+{
+  "database": "shop",
+  "collection": "orders",
+  "operation": "aggregate",
+  "pipeline": [
+    { "$match": { "status": "delivered" } },
+    { "$group": { "_id": "$status", "count": { "$sum": 1 } } }
+  ],
+  "limit": 20
+}
+```
+
+Each operation is capped at 5 seconds. `find` and aggregate return at most 100
+documents and 1 MB of JSON results; `limit` cannot exceed 100. Responses
+include `operation`, `results`/`count`, and a `truncated` flag when applicable.
+Aggregate pipelines are limited to 20 stages, run with `allowDiskUse: false`,
+and cannot use `$out`, `$merge`, `$where`, `$function`, `$accumulator`, or
+unsupported stages. Query filters use a restricted operator allowlist. The
+live Atlas integration test executes all three operations against an accessible
+non-system collection without printing returned documents.

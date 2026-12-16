@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js';
 import { createAuthService } from '../src/services/authService.js';
 import { AtlasTargetConnectionManager } from '../src/services/atlasTargetConnection.js';
 import { createTargetDatabaseService } from '../src/services/targetDatabaseService.js';
+import { createQueryExecutionService } from '../src/services/queryExecutionService.js';
 import { createAuthToken } from '../src/utils/authToken.js';
 
 const testSecret = 'test-secret-with-more-than-thirty-two-characters';
@@ -52,6 +53,49 @@ const publicResolver = {
   },
 };
 const mockClients = [];
+const queryCalls = [];
+
+class MockCursor {
+  constructor(items) {
+    this.items = items;
+    this.requestedLimit = Infinity;
+    this.requestedMaxTimeMS = undefined;
+    this.closed = false;
+  }
+
+  sort(sort) {
+    this.sortSpec = sort;
+    return this;
+  }
+
+  limit(limit) {
+    this.requestedLimit = limit;
+    return this;
+  }
+
+  maxTimeMS(maxTimeMS) {
+    this.requestedMaxTimeMS = maxTimeMS;
+    return this;
+  }
+
+  async hasNext() {
+    return this.items.length > 0;
+  }
+
+  async toArray() {
+    return this.items;
+  }
+
+  async close() {
+    this.closed = true;
+  }
+
+  async *[Symbol.asyncIterator]() {
+    for (const item of this.items.slice(0, this.requestedLimit)) {
+      yield item;
+    }
+  }
+}
 
 class MockMongoClient {
   constructor(uri, options) {
@@ -79,10 +123,44 @@ class MockMongoClient {
           databases: [{ name: 'sample' }, { name: 'analytics' }],
         }),
       }),
-      listCollections: () => ({
-        toArray: async () => [{ name: 'events', type: 'collection' }],
-      }),
+      listCollections: (filter = {}, options = {}) => {
+        const collections = [
+          { name: 'events', type: 'collection' },
+          { name: 'orders', type: 'collection' },
+          { name: 'big', type: 'collection' },
+        ].filter(({ name }) => {
+          if (filter.name) {
+            return filter.name === name;
+          }
+          return options.nameOnly ? name === 'events' : true;
+        });
+        return new MockCursor(collections);
+      },
       collection: (collectionName) => ({
+        find: (filter, options) => {
+          const call = { type: 'find', collectionName, filter, options };
+          const documents =
+            collectionName === 'big'
+              ? [{ payload: 'x'.repeat(1_000_100) }]
+              : [
+                  { _id: 1, customerId: 'customer-a', createdAt: '2026-01-02' },
+                  { _id: 2, customerId: 'customer-b', createdAt: '2026-01-01' },
+                  { _id: 3, customerId: 'customer-c', createdAt: '2025-12-31' },
+                ];
+          const cursor = new MockCursor(documents);
+          cursor.projection = options.projection;
+          call.cursor = cursor;
+          queryCalls.push(call);
+          return cursor;
+        },
+        countDocuments: async (filter, options) => {
+          queryCalls.push({ type: 'countDocuments', collectionName, filter, options });
+          return 3;
+        },
+        aggregate: (pipeline, options) => {
+          queryCalls.push({ type: 'aggregate', collectionName, pipeline, options });
+          return new MockCursor([{ _id: 'delivered', count: 3 }]);
+        },
         listIndexes: () => ({
           toArray: async () => [
             { name: '_id_', key: { _id: 1 } },
@@ -105,7 +183,13 @@ const connectionManager = new AtlasTargetConnectionManager({
   idleTimeoutMs: 60_000,
 });
 const targetDatabaseService = createTargetDatabaseService(connectionManager);
-const app = createApp({ auth: authService, connectionManager, targetDatabaseService });
+const queryExecutionService = createQueryExecutionService(connectionManager);
+const app = createApp({
+  auth: authService,
+  connectionManager,
+  targetDatabaseService,
+  queryExecutionService,
+});
 let server;
 let baseUrl;
 
@@ -120,12 +204,16 @@ after(async () => {
   await once(server, 'close');
 });
 
-async function postJson(path, body) {
+async function postJson(path, body, headers = {}) {
   return fetch(`${baseUrl}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
+}
+
+async function postAuthenticatedJson(path, body, userId = '1') {
+  return postJson(path, body, authHeaders(userId));
 }
 
 function authHeaders(userId = '1') {
@@ -355,6 +443,156 @@ test('connection state is isolated by authenticated user', async () => {
     (await response.json()).error.message,
     'No active target connection. Connect to Atlas first.',
   );
+});
+
+test('find executes structured filters, projection, sort, limits, and maxTimeMS', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'find',
+    filter: { status: 'delivered' },
+    projection: { customerId: 1, createdAt: 1 },
+    sort: { createdAt: -1 },
+    limit: 2,
+  });
+  const body = await response.json();
+  const call = queryCalls.at(-1);
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data.operation, 'find');
+  assert.equal(body.data.count, 2);
+  assert.equal(body.data.results.length, 2);
+  assert.equal(body.data.truncated, true);
+  assert.deepEqual(call.filter, { status: 'delivered' });
+  assert.deepEqual(call.options.projection, { customerId: 1, createdAt: 1 });
+  assert.equal(call.options.maxTimeMS, 5_000);
+  assert.deepEqual(call.cursor.sortSpec, { createdAt: -1 });
+  assert.equal(call.cursor.requestedLimit, 3);
+  assert.equal(call.cursor.requestedMaxTimeMS, 5_000);
+});
+
+test('countDocuments runs a bounded count query', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'countDocuments',
+    filter: { status: { $in: ['delivered', 'shipped'] } },
+  });
+  const body = await response.json();
+  const call = queryCalls.at(-1);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, { operation: 'countDocuments', count: 3 });
+  assert.deepEqual(call.filter, { status: { $in: ['delivered', 'shipped'] } });
+  assert.equal(call.options.maxTimeMS, 5_000);
+});
+
+test('aggregate executes a read-only pipeline with an enforced result cap', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'aggregate',
+    pipeline: [
+      { $match: { status: 'delivered' } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ],
+    limit: 5,
+  });
+  const body = await response.json();
+  const call = queryCalls.at(-1);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, {
+    operation: 'aggregate',
+    results: [{ _id: 'delivered', count: 3 }],
+    count: 1,
+    truncated: false,
+  });
+  assert.deepEqual(call.pipeline.at(-1), { $limit: 6 });
+  assert.equal(call.options.allowDiskUse, false);
+  assert.equal(call.options.maxTimeMS, 5_000);
+});
+
+test('query execution rejects unsupported operations and dangerous operators', async () => {
+  const requests = [
+    { database: 'shop', collection: 'orders', operation: 'delete' },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'find',
+      filter: { $where: 'this.status == "delivered"' },
+    },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'aggregate',
+      pipeline: [{ $out: 'stolen' }],
+    },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'aggregate',
+      pipeline: [{ $lookup: { from: 'events', as: 'events', pipeline: [{ $merge: 'leak' }] } }],
+    },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'aggregate',
+      pipeline: [{ $group: { _id: null, value: { $function: {} } } }],
+    },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'find',
+      filter: {},
+      limit: 101,
+    },
+    {
+      database: 'shop',
+      collection: 'orders',
+      operation: 'find',
+      filter: {},
+      command: { dropDatabase: 1 },
+    },
+  ];
+
+  for (const body of requests) {
+    const response = await postAuthenticatedJson('/api/v1/queries/execute', body);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).success, false);
+  }
+});
+
+test('query execution rejects invalid names and missing collections', async () => {
+  const invalidDatabase = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop/$admin',
+    collection: 'orders',
+    operation: 'find',
+  });
+  assert.equal(invalidDatabase.status, 400);
+
+  const missingCollection = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'missing',
+    operation: 'find',
+  });
+  assert.equal(missingCollection.status, 404);
+});
+
+test('find results are byte-limited as well as document-limited', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'big',
+    operation: 'find',
+    limit: 1,
+  });
+  const responseText = await response.text();
+  const body = JSON.parse(responseText);
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data.results.length, 0);
+  assert.equal(body.data.truncated, true);
+  assert.ok(Buffer.byteLength(responseText) < 1_000_000);
 });
 
 test('connection request rejects non-Atlas and private DNS destinations', async () => {

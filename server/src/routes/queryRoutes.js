@@ -1,0 +1,35 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { createQueryController } from '../controllers/queryController.js';
+import { createAuthenticationMiddleware } from '../middleware/authenticate.js';
+import { targetConnectionManager } from '../services/atlasTargetConnection.js';
+import { createQueryExecutionService } from '../services/queryExecutionService.js';
+import { sendError } from '../utils/apiResponse.js';
+import { validateQueryExecutionRequest } from '../validators/queryValidators.js';
+
+export function createQueryRoutes({
+  authService,
+  connectionManager = targetConnectionManager,
+  queryExecutionService = createQueryExecutionService(connectionManager),
+} = {}) {
+  const router = Router();
+  const controller = createQueryController(queryExecutionService);
+
+  router.use(createAuthenticationMiddleware(authService));
+  router.use(
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit: 30,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      handler: (req, res) =>
+        sendError(res, {
+          message: 'Too many query execution requests. Try again later.',
+          statusCode: 429,
+        }),
+    }),
+  );
+  router.post('/execute', validateQueryExecutionRequest, controller.execute);
+
+  return router;
+}

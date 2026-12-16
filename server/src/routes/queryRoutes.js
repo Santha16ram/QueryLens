@@ -30,6 +30,8 @@ export function createQueryRoutes({
     }),
   );
   router.post('/execute', validateQueryExecutionRequest, controller.execute);
+  router.post('/explain', validateQueryExecutionRequest, controller.explain);
+  router.post('/analyze', validateQueryExecutionRequest, controller.analyze);
 
   return router;
 }

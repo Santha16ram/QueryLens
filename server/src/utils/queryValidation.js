@@ -363,6 +363,11 @@ function validatePipeline(pipeline, depth = 0) {
       if (!isPlainObject(stageValue)) {
         fail('Aggregation $lookup requires an object value.');
       }
+      exactKeys(
+        stageValue,
+        new Set(['from', 'localField', 'foreignField', 'let', 'pipeline', 'as']),
+        '$lookup',
+      );
       validateCollectionName(stageValue.from);
       if (typeof stageValue.as !== 'string' || stageValue.as.length === 0) {
         fail('Aggregation $lookup requires an output field.');
@@ -371,6 +376,7 @@ function validatePipeline(pipeline, depth = 0) {
         validatePipeline(stageValue.pipeline, depth + 1);
       }
     } else if (stageName === '$unionWith' && isPlainObject(stageValue)) {
+      exactKeys(stageValue, new Set(['coll', 'pipeline']), '$unionWith');
       validateCollectionName(stageValue.coll);
       if (stageValue.pipeline !== undefined) {
         validatePipeline(stageValue.pipeline, depth + 1);
@@ -381,7 +387,24 @@ function validatePipeline(pipeline, depth = 0) {
       if (!isPlainObject(stageValue)) {
         fail('Aggregation $graphLookup requires an object value.');
       }
+      exactKeys(
+        stageValue,
+        new Set([
+          'from',
+          'startWith',
+          'connectFromField',
+          'connectToField',
+          'as',
+          'maxDepth',
+          'depthField',
+          'restrictSearchWithMatch',
+        ]),
+        '$graphLookup',
+      );
       validateCollectionName(stageValue.from);
+      if (stageValue.restrictSearchWithMatch !== undefined) {
+        validateFilter(stageValue.restrictSearchWithMatch, '$graphLookup.restrictSearchWithMatch');
+      }
     } else if (stageName === '$unset') {
       const fields = Array.isArray(stageValue) ? stageValue : [stageValue];
       if (

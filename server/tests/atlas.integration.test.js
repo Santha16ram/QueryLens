@@ -4,16 +4,28 @@ import 'dotenv/config';
 import { AtlasTargetConnectionManager } from '../src/services/atlasTargetConnection.js';
 import { createTargetDatabaseService } from '../src/services/targetDatabaseService.js';
 import { createQueryExecutionService } from '../src/services/queryExecutionService.js';
+import { analyzeExplainPlan } from '../src/analyzer/analyzer.js';
 
 const atlasUri = process.env.ATLAS_TEST_URI;
 const manager = new AtlasTargetConnectionManager();
+
+function containsExecutionStats(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  if (Object.hasOwn(value, 'executionStats')) {
+    return true;
+  }
+  return Object.values(value).some((nested) => containsExecutionStats(nested, seen));
+}
 
 after(async () => {
   await manager.closeAll();
 });
 
 test(
-  'executes find, countDocuments, and aggregate against a real Atlas collection',
+  'explains find, countDocuments, and aggregate against a real Atlas collection',
   { skip: !atlasUri },
   async () => {
     const userId = `atlas-integration-${process.pid}`;
@@ -40,29 +52,41 @@ test(
     assert.ok(target, 'The Atlas test account must have access to a non-system collection.');
 
     const queryService = createQueryExecutionService(manager);
-    const [findResult, countResult, aggregateResult] = await Promise.all([
-      queryService.execute(userId, {
+    const requests = [
+      {
         ...target,
         operation: 'find',
         filter: {},
         limit: 1,
-      }),
-      queryService.execute(userId, {
+      },
+      {
         ...target,
         operation: 'countDocuments',
         filter: {},
-      }),
-      queryService.execute(userId, {
+      },
+      {
         ...target,
         operation: 'aggregate',
         pipeline: [{ $limit: 1 }],
         limit: 1,
-      }),
-    ]);
+      },
+    ];
+    const results = await Promise.all(
+      requests.map((request) => queryService.execute(userId, request)),
+    );
+    const explains = await Promise.all(
+      requests.map((request) => queryService.explain(userId, request)),
+    );
+    const reports = explains.map(analyzeExplainPlan);
 
     assert.equal(connection.idleTimeoutMs > 0, true);
-    assert.ok(Array.isArray(findResult.results));
-    assert.equal(typeof countResult.count, 'number');
-    assert.ok(Array.isArray(aggregateResult.results));
+    assert.ok(Array.isArray(results[0].results));
+    assert.equal(typeof results[1].count, 'number');
+    assert.ok(Array.isArray(results[2].results));
+    for (const [index, explain] of explains.entries()) {
+      assert.equal(containsExecutionStats(explain), true);
+      assert.equal(typeof reports[index].metrics.executionTimeMs, 'number');
+      assert.equal(reports[index].timingScope, 'serverExecution');
+    }
   },
 );

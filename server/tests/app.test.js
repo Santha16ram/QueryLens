@@ -6,6 +6,7 @@ import { createAuthService } from '../src/services/authService.js';
 import { AtlasTargetConnectionManager } from '../src/services/atlasTargetConnection.js';
 import { createTargetDatabaseService } from '../src/services/targetDatabaseService.js';
 import { createQueryExecutionService } from '../src/services/queryExecutionService.js';
+import { collectionScanExplain, indexScanExplain } from './fixtures/explainPlans.js';
 import { createAuthToken } from '../src/utils/authToken.js';
 
 const testSecret = 'test-secret-with-more-than-thirty-two-characters';
@@ -90,6 +91,11 @@ class MockCursor {
     this.closed = true;
   }
 
+  async explain(options) {
+    this.explainOptions = options;
+    return this.explainPlan;
+  }
+
   async *[Symbol.asyncIterator]() {
     for (const item of this.items.slice(0, this.requestedLimit)) {
       yield item;
@@ -149,6 +155,7 @@ class MockMongoClient {
                 ];
           const cursor = new MockCursor(documents);
           cursor.projection = options.projection;
+          cursor.explainPlan = collectionScanExplain;
           call.cursor = cursor;
           queryCalls.push(call);
           return cursor;
@@ -158,8 +165,12 @@ class MockMongoClient {
           return 3;
         },
         aggregate: (pipeline, options) => {
-          queryCalls.push({ type: 'aggregate', collectionName, pipeline, options });
-          return new MockCursor([{ _id: 'delivered', count: 3 }]);
+          const call = { type: 'aggregate', collectionName, pipeline, options };
+          const cursor = new MockCursor([{ _id: 'delivered', count: 3 }]);
+          cursor.explainPlan = indexScanExplain;
+          call.cursor = cursor;
+          queryCalls.push(call);
+          return cursor;
         },
         listIndexes: () => ({
           toArray: async () => [
@@ -593,6 +604,46 @@ test('find results are byte-limited as well as document-limited', async () => {
   assert.equal(body.data.results.length, 0);
   assert.equal(body.data.truncated, true);
   assert.ok(Buffer.byteLength(responseText) < 1_000_000);
+});
+
+test('explain endpoint requests executionStats from MongoDB and returns the plan', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/explain', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'find',
+    filter: { status: 'delivered' },
+    limit: 3,
+  });
+  const body = await response.json();
+  const call = queryCalls.at(-1);
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data.verbosity, 'executionStats');
+  assert.equal(body.data.timingScope, 'serverExecution');
+  assert.equal(body.data.explain.executionStats.totalDocsExamined, 12_500);
+  assert.deepEqual(call.cursor.explainOptions, {
+    verbosity: 'executionStats',
+    maxTimeMS: 5_000,
+  });
+  assert.equal(call.cursor.closed, true);
+});
+
+test('analyze endpoint returns the normalized server execution report', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/analyze', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'aggregate',
+    pipeline: [{ $match: { status: 'delivered' } }],
+    limit: 10,
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.data.scanType, 'IXSCAN');
+  assert.equal(body.data.indexUsed, 'status_1');
+  assert.equal(body.data.metrics.executionTimeMs, 4);
+  assert.equal(body.data.timingScope, 'serverExecution');
+  assert.equal(Object.hasOwn(body.data, 'networkLatencyMs'), false);
 });
 
 test('connection request rejects non-Atlas and private DNS destinations', async () => {

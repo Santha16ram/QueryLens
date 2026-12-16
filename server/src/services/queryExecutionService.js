@@ -5,6 +5,7 @@ import { mapTargetConnectionError } from './atlasTargetConnection.js';
 export const MAX_QUERY_TIME_MS = 5_000;
 export const MAX_RESULT_DOCUMENTS = 100;
 export const MAX_RESULT_BYTES = 1_000_000;
+export const MAX_EXPLAIN_BYTES = 1_000_000;
 const RESULT_ENVELOPE_RESERVE_BYTES = 1_024;
 
 async function assertCollectionExists(database, collectionName) {
@@ -20,6 +21,13 @@ async function assertCollectionExists(database, collectionName) {
   } finally {
     await cursor.close();
   }
+}
+
+function enforceExplainSize(explain) {
+  if (Buffer.byteLength(JSON.stringify(explain)) > MAX_EXPLAIN_BYTES) {
+    throw new HttpError('Explain plan exceeds the maximum response size.', 413);
+  }
+  return explain;
 }
 
 async function collectLimitedResults(cursor, limit) {
@@ -133,6 +141,60 @@ export function createQueryExecutionService(connectionManager) {
           count: result.results.length,
           truncated: result.truncated,
         };
+      } catch (error) {
+        throw mapQueryError(error);
+      }
+    },
+
+    async explain(userId, rawRequest) {
+      const request = validateQueryRequest(rawRequest);
+
+      try {
+        const client = connectionManager.getClient(userId);
+        const database = client.db(request.database);
+        await assertCollectionExists(database, request.collection);
+        const collection = database.collection(request.collection);
+        let cursor;
+
+        if (request.operation === 'find') {
+          cursor = collection.find(request.filter, {
+            ...(request.projection ? { projection: request.projection } : {}),
+            maxTimeMS: MAX_QUERY_TIME_MS,
+          });
+          if (request.sort) {
+            cursor = cursor.sort(request.sort);
+          }
+          cursor.limit(request.limit + 1).maxTimeMS(MAX_QUERY_TIME_MS);
+        } else if (request.operation === 'countDocuments') {
+          cursor = collection.aggregate(
+            [
+              { $match: request.filter },
+              { $group: { _id: 1, n: { $sum: 1 } } },
+            ],
+            {
+              allowDiskUse: false,
+              maxTimeMS: MAX_QUERY_TIME_MS,
+            },
+          );
+        } else {
+          cursor = collection.aggregate(
+            [...request.pipeline, { $limit: request.limit + 1 }],
+            {
+              allowDiskUse: false,
+              maxTimeMS: MAX_QUERY_TIME_MS,
+            },
+          );
+        }
+
+        try {
+          const explain = await cursor.explain({
+            verbosity: 'executionStats',
+            maxTimeMS: MAX_QUERY_TIME_MS,
+          });
+          return enforceExplainSize(explain);
+        } finally {
+          await cursor.close();
+        }
       } catch (error) {
         throw mapQueryError(error);
       }

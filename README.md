@@ -230,9 +230,11 @@ Authorization: Bearer <token>
 ```
 
 To run the live integration test, place a test-only Atlas SRV URI in the
-ignored `server/.env` as `ATLAS_TEST_URI`, then run `npm --prefix server test`.
-That test is skipped when the variable is absent. Never use `MONGO_URI` for a
-target cluster; it is reserved for QueryLens application data.
+ignored `server/.env` as `ATLAS_TEST_URI`, then run
+`npm --prefix server run test:atlas`. The deterministic unit/API suite runs with
+`npm --prefix server test`; the live Atlas test is kept separate from it because
+remote cluster availability is external to the test environment. Never use
+`MONGO_URI` for a target cluster; it is reserved for QueryLens application data.
 
 ## Read-only query execution
 
@@ -283,3 +285,18 @@ and cannot use `$out`, `$merge`, `$where`, `$function`, `$accumulator`, or
 unsupported stages. Query filters use a restricted operator allowlist. The
 live Atlas integration test executes all three operations against an accessible
 non-system collection without printing returned documents.
+
+## Explain and analyze
+
+`POST /api/v1/queries/explain` and `POST /api/v1/queries/analyze` accept the
+same structured request formats as query execution and require an active,
+authenticated target connection. Both issue a real MongoDB Driver explain
+command with `executionStats` verbosity and a server-side time limit.
+
+The explain endpoint returns the driver plan (capped at 1 MB). The analyze
+endpoint returns normalized execution time, documents/keys examined, documents
+returned, examined ratio, scan type, nested winning plan, execution stages,
+index names, sort stages, and rejected plans when present. Missing metrics are
+`null`; an examined ratio is `null` when no documents were returned. Reported
+`executionTimeMs` is MongoDB server execution time, not end-to-end network
+latency. The analyzer does not label a query bad based on any single metric.

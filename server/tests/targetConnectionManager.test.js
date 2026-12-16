@@ -132,6 +132,10 @@ test('connection manager maps authentication and timeout failures safely', async
       error.statusCode === 504 &&
       error.message === 'The target MongoDB connection timed out.',
   );
+  assert.equal(
+    mapTargetConnectionError({ name: 'MongoWaitQueueTimeoutError' }).statusCode,
+    504,
+  );
   assert.equal(MockClient.instances.at(-1).closed, true);
 });
 

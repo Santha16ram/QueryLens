@@ -132,8 +132,10 @@ export function mapTargetConnectionError(error) {
   }
 
   if (
-    error?.name === 'MongoServerSelectionError' &&
-    /timed out|timeout/i.test(error?.message ?? '')
+    error?.name === 'MongoWaitQueueTimeoutError' ||
+    error?.name === 'MongoNetworkTimeoutError' ||
+    (error?.name === 'MongoServerSelectionError' &&
+      /timed out|timeout/i.test(error?.message ?? ''))
   ) {
     return new HttpError('The target MongoDB connection timed out.', 504);
   }
@@ -141,7 +143,6 @@ export function mapTargetConnectionError(error) {
   if (
     error?.name === 'MongoNetworkError' ||
     error?.name === 'MongoServerSelectionError' ||
-    error?.name === 'MongoNetworkTimeoutError' ||
     ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ETIMEDOUT'].includes(error?.code)
   ) {
     return new HttpError('The target MongoDB cluster is inaccessible or the network failed.', 502);
@@ -216,6 +217,13 @@ export class AtlasTargetConnectionManager {
         throw error;
       }
 
+      console.error('Target MongoDB connection failed.', {
+        name: error?.name,
+        code: error?.code,
+        codeName: error?.codeName,
+        causeName: error?.cause?.name,
+        causeCode: error?.cause?.code,
+      });
       throw mapTargetConnectionError(error);
     } finally {
       this.#pendingUsers.delete(ownerId);

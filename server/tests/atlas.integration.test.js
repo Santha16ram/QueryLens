@@ -5,6 +5,7 @@ import { AtlasTargetConnectionManager } from '../src/services/atlasTargetConnect
 import { createTargetDatabaseService } from '../src/services/targetDatabaseService.js';
 import { createQueryExecutionService } from '../src/services/queryExecutionService.js';
 import { analyzeExplainPlan } from '../src/analyzer/analyzer.js';
+import { recommendIndexes } from '../src/analyzer/indexRecommendations.js';
 
 const atlasUri = process.env.ATLAS_TEST_URI;
 const manager = new AtlasTargetConnectionManager();
@@ -78,6 +79,18 @@ test(
       requests.map((request) => queryService.explain(userId, request)),
     );
     const reports = explains.map(analyzeExplainPlan);
+    const indexDefinitions = await databaseService.getIndexDefinitions(
+      userId,
+      target.database,
+      target.collection,
+    );
+    const recommendations = requests.map((query, index) =>
+      recommendIndexes({
+        query,
+        analysis: reports[index],
+        existingIndexes: indexDefinitions,
+      }),
+    );
 
     assert.equal(connection.idleTimeoutMs > 0, true);
     assert.ok(Array.isArray(results[0].results));
@@ -87,6 +100,7 @@ test(
       assert.equal(containsExecutionStats(explain), true);
       assert.equal(typeof reports[index].metrics.executionTimeMs, 'number');
       assert.equal(reports[index].timingScope, 'serverExecution');
+      assert.ok(Array.isArray(recommendations[index].recommendations));
     }
   },
 );

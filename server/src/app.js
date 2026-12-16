@@ -52,7 +52,12 @@ export function createApp({
   );
   app.use(
     '/api/v1/queries',
-    createQueryRoutes({ authService: auth, connectionManager, queryExecutionService }),
+    createQueryRoutes({
+      authService: auth,
+      connectionManager,
+      targetDatabaseService,
+      queryExecutionService,
+    }),
   );
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -11,6 +11,17 @@ function withTargetErrorMapping(operation) {
 }
 
 export function createTargetDatabaseService(connectionManager) {
+  const listIndexDefinitions = (userId, databaseName, collectionName) =>
+    withTargetErrorMapping(async () => {
+      const client = connectionManager.getClient(userId);
+      const indexes = await client
+        .db(databaseName)
+        .collection(collectionName)
+        .listIndexes()
+        .toArray();
+      return indexes;
+    })();
+
   return {
     listDatabases: (userId) =>
       withTargetErrorMapping(async () => {
@@ -29,22 +40,17 @@ export function createTargetDatabaseService(connectionManager) {
         return collections.map(({ name, type }) => ({ name, type }));
       })(),
 
-    listIndexes: (userId, databaseName, collectionName) =>
-      withTargetErrorMapping(async () => {
-        const client = connectionManager.getClient(userId);
-        const indexes = await client
-          .db(databaseName)
-          .collection(collectionName)
-          .listIndexes()
-          .toArray();
+    listIndexes: async (userId, databaseName, collectionName) => {
+      const indexes = await listIndexDefinitions(userId, databaseName, collectionName);
+      return indexes.map(({ name, key, unique, sparse, expireAfterSeconds }) => ({
+        name,
+        key,
+        ...(unique === undefined ? {} : { unique }),
+        ...(sparse === undefined ? {} : { sparse }),
+        ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
+      }));
+    },
 
-        return indexes.map(({ name, key, unique, sparse, expireAfterSeconds }) => ({
-          name,
-          key,
-          ...(unique === undefined ? {} : { unique }),
-          ...(sparse === undefined ? {} : { sparse }),
-          ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
-        }));
-      })(),
+    getIndexDefinitions: listIndexDefinitions,
   };
 }

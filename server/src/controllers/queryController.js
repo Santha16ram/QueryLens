@@ -1,7 +1,8 @@
 import { sendSuccess } from '../utils/apiResponse.js';
 import { analyzeExplainPlan } from '../analyzer/analyzer.js';
+import { recommendIndexes } from '../analyzer/indexRecommendations.js';
 
-export function createQueryController(queryExecutionService) {
+export function createQueryController(queryExecutionService, targetDatabaseService) {
   return {
     execute: async (req, res) => {
       const result = await queryExecutionService.execute(req.user.id, req.validatedQuery);
@@ -27,9 +28,22 @@ export function createQueryController(queryExecutionService) {
 
     analyze: async (req, res) => {
       const explain = await queryExecutionService.explain(req.user.id, req.validatedQuery);
+      const existingIndexes = await targetDatabaseService.getIndexDefinitions(
+        req.user.id,
+        req.validatedQuery.database,
+        req.validatedQuery.collection,
+      );
+      const analysis = analyzeExplainPlan(explain);
 
       return sendSuccess(res, {
-        data: analyzeExplainPlan(explain),
+        data: {
+          ...analysis,
+          indexRecommendations: recommendIndexes({
+            query: req.validatedQuery,
+            analysis,
+            existingIndexes,
+          }),
+        },
         message: 'Execution plan analyzed.',
       });
     },

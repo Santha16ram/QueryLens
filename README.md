@@ -300,3 +300,19 @@ index names, sort stages, and rejected plans when present. Missing metrics are
 `null`; an examined ratio is `null` when no documents were returned. Reported
 `executionTimeMs` is MongoDB server execution time, not end-to-end network
 latency. The analyzer does not label a query bad based on any single metric.
+
+The analyze response also includes `indexRecommendations`, derived from the
+structured query, actual winning plan, and current collection index
+definitions. For simple filters it classifies equality and range predicates,
+orders compound candidates using Equality-Sort-Range (ESR), and checks for
+matching or compatible existing key patterns. A blocking sort is distinguished
+from a requested aggregation `$sort`, so an index is not suggested merely
+because a pipeline contains that stage. Complex aggregation pipelines and
+logical filters outside the supported rules are marked `not_evaluated`.
+
+Recommendations are heuristic candidates, not verified optimizations.
+Selectivity, data distribution, workload, and the query planner affect whether
+an index helps. `potentiallyRedundantIndexes` only flags ordinary indexes that
+are strict prefixes of longer ordinary indexes; this is advisory and does not
+account for every workload or operational constraint. QueryLens never creates
+or deletes indexes.

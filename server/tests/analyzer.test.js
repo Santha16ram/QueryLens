@@ -39,6 +39,7 @@ test('normalizes nested index plans, sort stages, and rejected plans', () => {
   assert.equal(report.indexUsed, 'status_1');
   assert.deepEqual(report.indexesUsed, ['status_1']);
   assert.equal(report.hasSortStage, true);
+  assert.equal(report.hasBlockingSortStage, true);
   assert.deepEqual(report.sortStages, ['SORT']);
   assert.equal(report.rejectedPlans.length, 1);
   assert.deepEqual(report.rejectedPlans[0].stages, ['COLLSCAN']);
@@ -54,6 +55,7 @@ test('handles aggregate and sharded explain layouts by summing shard counters', 
   assert.equal(report.metrics.keysExamined, 50);
   assert.equal(report.metrics.examinedRatio, 2);
   assert.equal(report.hasSortStage, true);
+  assert.equal(report.hasBlockingSortStage, false);
   assert.ok(report.executionStages.includes('$sort'));
   assert.equal(report.indexUsed, 'createdAt_1');
 });

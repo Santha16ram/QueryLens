@@ -180,6 +180,13 @@ export function parseExplainStages(explain) {
   const planStageNames =
     executionStageNames.length > 0 ? executionStageNames : winningStageNames;
   const allPlanStages = [...new Set([...winningStageNames, ...planStageNames])];
+  const blockingSortStages = [
+    ...new Set(
+      [...winningStageNames, ...executionStageNames].filter(
+        (stage) => stage.toUpperCase() === 'SORT',
+      ),
+    ),
+  ];
   const scanStages = allPlanStages;
   const collectionScan = scanStages.includes('COLLSCAN');
   const indexScan = scanStages.some(
@@ -233,6 +240,8 @@ export function parseExplainStages(explain) {
     scanType,
     collectionScan,
     indexScan,
+    hasBlockingSortStage: blockingSortStages.length > 0,
+    blockingSortStages,
     hasSortStage: sortStages.length > 0,
     sortStages,
     winningPlan:

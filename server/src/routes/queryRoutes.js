@@ -4,16 +4,18 @@ import { createQueryController } from '../controllers/queryController.js';
 import { createAuthenticationMiddleware } from '../middleware/authenticate.js';
 import { targetConnectionManager } from '../services/atlasTargetConnection.js';
 import { createQueryExecutionService } from '../services/queryExecutionService.js';
+import { createTargetDatabaseService } from '../services/targetDatabaseService.js';
 import { sendError } from '../utils/apiResponse.js';
 import { validateQueryExecutionRequest } from '../validators/queryValidators.js';
 
 export function createQueryRoutes({
   authService,
   connectionManager = targetConnectionManager,
+  targetDatabaseService = createTargetDatabaseService(connectionManager),
   queryExecutionService = createQueryExecutionService(connectionManager),
 } = {}) {
   const router = Router();
-  const controller = createQueryController(queryExecutionService);
+  const controller = createQueryController(queryExecutionService, targetDatabaseService);
 
   router.use(createAuthenticationMiddleware(authService));
   router.use(

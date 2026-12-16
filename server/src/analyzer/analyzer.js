@@ -18,6 +18,8 @@ export function analyzeExplainPlan(explain) {
     indexesUsed: stages.indexesUsed,
     collectionScan: stages.collectionScan,
     indexScan: stages.indexScan,
+    hasBlockingSortStage: stages.hasBlockingSortStage,
+    blockingSortStages: stages.blockingSortStages,
     hasSortStage: stages.hasSortStage,
     sortStages: stages.sortStages,
     rejectedPlans: stages.rejectedPlans,

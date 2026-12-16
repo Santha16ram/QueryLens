@@ -632,18 +632,30 @@ test('analyze endpoint returns the normalized server execution report', async ()
   const response = await postAuthenticatedJson('/api/v1/queries/analyze', {
     database: 'shop',
     collection: 'orders',
-    operation: 'aggregate',
-    pipeline: [{ $match: { status: 'delivered' } }],
+    operation: 'find',
+    filter: { status: 'delivered' },
+    sort: { createdAt: -1 },
     limit: 10,
   });
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.equal(body.data.scanType, 'IXSCAN');
-  assert.equal(body.data.indexUsed, 'status_1');
-  assert.equal(body.data.metrics.executionTimeMs, 4);
+  assert.equal(body.data.scanType, 'COLLSCAN');
+  assert.equal(body.data.indexUsed, null);
+  assert.equal(body.data.metrics.executionTimeMs, 18);
   assert.equal(body.data.timingScope, 'serverExecution');
   assert.equal(Object.hasOwn(body.data, 'networkLatencyMs'), false);
+  assert.equal(body.data.indexRecommendations.status, 'candidate');
+  assert.deepEqual(body.data.indexRecommendations.fields, {
+    equality: ['status'],
+    range: [],
+    sort: ['createdAt'],
+  });
+  assert.deepEqual(body.data.indexRecommendations.recommendations[0].suggestedIndex, {
+    status: 1,
+    createdAt: -1,
+  });
+  assert.match(body.data.indexRecommendations.note, /not verified optimizations/);
 });
 
 test('connection request rejects non-Atlas and private DNS destinations', async () => {

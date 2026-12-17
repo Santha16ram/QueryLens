@@ -131,10 +131,14 @@ class MockMongoClient {
         }),
       }),
       listCollections: (filter = {}, options = {}) => {
+        if (databaseName === 'wrongdb') {
+          return new MockCursor([]);
+        }
         const collections = [
           { name: 'events', type: 'collection' },
           { name: 'orders', type: 'collection' },
           { name: 'big', type: 'collection' },
+          { name: 'timeout', type: 'collection' },
         ].filter(({ name }) => {
           if (filter.name) {
             return filter.name === name;
@@ -147,14 +151,24 @@ class MockMongoClient {
         find: (filter, options) => {
           const call = { type: 'find', collectionName, filter, options };
           const documents =
-            collectionName === 'big'
-              ? [{ payload: 'x'.repeat(1_000_100) }]
-              : [
-                  { _id: 1, customerId: 'customer-a', createdAt: '2026-01-02' },
-                  { _id: 2, customerId: 'customer-b', createdAt: '2026-01-01' },
-                  { _id: 3, customerId: 'customer-c', createdAt: '2025-12-31' },
-                ];
+            filter.status === '__empty__'
+              ? []
+              : collectionName === 'big'
+                ? [{ payload: 'x'.repeat(1_000_100) }]
+                : [
+                    { _id: 1, customerId: 'customer-a', createdAt: '2026-01-02' },
+                    { _id: 2, customerId: 'customer-b', createdAt: '2026-01-01' },
+                    { _id: 3, customerId: 'customer-c', createdAt: '2025-12-31' },
+                  ];
           const cursor = new MockCursor(documents);
+          if (collectionName === 'timeout') {
+            cursor[Symbol.asyncIterator] = async function* timeoutIterator() {
+              const error = new Error('MongoDB operation exceeded time limit.');
+              error.code = 50;
+              error.codeName = 'MaxTimeMSExpired';
+              throw error;
+            };
+          }
           cursor.projection = options.projection;
           cursor.explainPlan = collectionScanExplain;
           call.cursor = cursor;
@@ -283,6 +297,21 @@ test('health endpoint returns the standard success response', async () => {
     message: 'API is healthy.',
     data: { status: 'ok', service: 'querylens-api' },
   });
+});
+
+test('CORS permits only the configured frontend origin', async () => {
+  const allowed = await fetch(`${baseUrl}/api/health`, {
+    headers: { Origin: 'http://localhost:5173' },
+  });
+  const denied = await fetch(`${baseUrl}/api/health`, {
+    headers: { Origin: 'https://untrusted.example' },
+  });
+
+  assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  assert.notEqual(
+    denied.headers.get('access-control-allow-origin'),
+    'https://untrusted.example',
+  );
 });
 
 test('registration creates a user and does not expose the password hash', async () => {
@@ -620,12 +649,78 @@ test('query execution rejects invalid names and missing collections', async () =
   });
   assert.equal(invalidDatabase.status, 400);
 
+  const incorrectDatabase = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'wrongdb',
+    collection: 'orders',
+    operation: 'find',
+  });
+  assert.equal(incorrectDatabase.status, 404);
+
   const missingCollection = await postAuthenticatedJson('/api/v1/queries/execute', {
     database: 'shop',
     collection: 'missing',
     operation: 'find',
   });
   assert.equal(missingCollection.status, 404);
+});
+
+test('query execution returns an empty result set without fabricating documents', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'find',
+    filter: { status: '__empty__' },
+    limit: 10,
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, {
+    operation: 'find',
+    results: [],
+    count: 0,
+    truncated: false,
+  });
+});
+
+test('malformed JSON is rejected without echoing sensitive request content', async () => {
+  const sensitiveMarker = 'test-password-should-not-be-reflected';
+  const response = await fetch(`${baseUrl}/api/v1/connections/test`, {
+    method: 'POST',
+    headers: {
+      ...authHeaders(),
+      'Content-Type': 'application/json',
+    },
+    body: `{"uri":"mongodb+srv://user:${sensitiveMarker}@cluster.example.mongodb.net",`,
+  });
+  const responseText = await response.text();
+
+  assert.equal(response.status, 400);
+  assert.equal(responseText.includes(sensitiveMarker), false);
+});
+
+test('invalid aggregation pipelines are rejected before reaching MongoDB', async () => {
+  const callCount = queryCalls.length;
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'orders',
+    operation: 'aggregate',
+    pipeline: [{ $sort: { createdAt: 'descending' } }],
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(queryCalls.length, callCount);
+});
+
+test('query execution maps a MongoDB execution timeout to a bounded error response', async () => {
+  const response = await postAuthenticatedJson('/api/v1/queries/execute', {
+    database: 'shop',
+    collection: 'timeout',
+    operation: 'find',
+    filter: {},
+  });
+
+  assert.equal(response.status, 504);
+  assert.equal((await response.json()).error.message, 'Query execution exceeded the time limit.');
 });
 
 test('find results are byte-limited as well as document-limited', async () => {
@@ -837,4 +932,25 @@ test('unknown routes return the standard not-found error response', async () => 
     success: false,
     error: { message: 'Route not found: GET /api/not-a-route' },
   });
+});
+
+test('API rate limiting returns the standard 429 response', async () => {
+  const limitedApp = createApp({ auth: authService });
+  const limitedServer = limitedApp.listen(0);
+  await once(limitedServer, 'listening');
+  const limitedUrl = `http://127.0.0.1:${limitedServer.address().port}/api/health`;
+
+  try {
+    let response;
+    for (let request = 0; request < 101; request += 1) {
+      response = await fetch(limitedUrl);
+      if (response.status === 429) break;
+    }
+
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).error.message, 'Too many requests. Try again later.');
+  } finally {
+    limitedServer.close();
+    await once(limitedServer, 'close');
+  }
 });

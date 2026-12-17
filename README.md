@@ -48,8 +48,11 @@ The authenticated interface includes:
   actual `executionStats` analysis.
 - **History** — inspect, sort, paginate, compare, and delete owned reports.
 
-The workbench uses a structured JSON editor field (not arbitrary shell or
-JavaScript). The server remains the source of validation and result limits.
+The workbench uses Monaco for structured JSON (not arbitrary shell or
+JavaScript). **Execute** returns bounded query results, **Explain** displays the
+real execution plan without saving a report, and **Analyze** normalizes the
+execution statistics and saves the report to history. Query validation,
+execution, and result limits remain on the server.
 
 ## Environment variables
 

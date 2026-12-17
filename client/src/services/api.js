@@ -94,6 +94,8 @@ export const connectionApi = {
 };
 
 export const queryApi = {
+  explain: (token, query) =>
+    apiRequest('/v1/queries/explain', { method: 'POST', token, body: query }),
   analyze: (token, query) =>
     apiRequest('/v1/queries/analyze', { method: 'POST', token, body: query }),
   execute: (token, query) =>

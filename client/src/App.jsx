@@ -1,35 +1,38 @@
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-import HomePage from './pages/HomePage.jsx';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import AppLayout from './components/layout/AppLayout.jsx';
+import AuthLayout from './components/layout/AuthLayout.jsx';
+import GuestRoute from './components/layout/GuestRoute.jsx';
+import ProtectedRoute from './components/layout/ProtectedRoute.jsx';
+import DashboardPage from './pages/DashboardPage.jsx';
+import ConnectionsPage from './pages/ConnectionsPage.jsx';
+import HistoryPage from './pages/HistoryPage.jsx';
+import LoginPage from './pages/LoginPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
+import WorkbenchPage from './pages/WorkbenchPage.jsx';
 
 function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-slate-950 text-slate-100">
-        <header className="border-b border-slate-800/80">
-          <nav
-            aria-label="Main navigation"
-            className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4"
-          >
-            <Link to="/" className="flex items-center gap-3 font-semibold tracking-tight">
-              <span
-                aria-hidden="true"
-                className="grid size-8 place-items-center rounded-lg border border-cyan-400/20 bg-cyan-400/10 text-cyan-300"
-              >
-                Q
-              </span>
-              <span>QueryLens</span>
-            </Link>
-            <span className="text-sm text-slate-500">MongoDB query analyzer</span>
-          </nav>
-        </header>
-        <main>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
+      <Routes>
+        <Route element={<GuestRoute />}>
+          <Route element={<AuthLayout />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+          </Route>
+        </Route>
+        <Route element={<ProtectedRoute />}>
+          <Route element={<AppLayout />}>
+            <Route index element={<Navigate replace to="/dashboard" />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/connections" element={<ConnectionsPage />} />
+            <Route path="/workbench" element={<WorkbenchPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </main>
-      </div>
+          </Route>
+        </Route>
+        <Route path="*" element={<Navigate replace to="/dashboard" />} />
+      </Routes>
     </BrowserRouter>
   );
 }

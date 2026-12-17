@@ -9,7 +9,7 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color-scheme: dark;
-  background: #090d14;
+  background: #0a0d12;
 }
 
 body {
@@ -19,6 +19,25 @@ body {
 }
 
 button,
-a {
+input,
+select,
+textarea {
   -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: rgb(103 232 249 / 22%);
+  color: #ecfeff;
+}
+
+* {
+  scrollbar-color: #343c47 #0b0f14;
+  scrollbar-width: thin;
 }

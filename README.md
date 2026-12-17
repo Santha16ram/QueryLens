@@ -33,6 +33,24 @@ Production build for the frontend:
 npm --prefix client run build
 ```
 
+The client uses React Router and calls the API configured by `VITE_API_URL`.
+Use an `http://` URL locally and the deployed HTTPS API URL in production.
+Register or sign in against the real API; the JWT is held in browser local
+storage and removed on sign-out or an expired/invalid session. Target connection
+URIs are sent only to the backend and are not persisted by the browser.
+
+The authenticated interface includes:
+
+- **Dashboard** — latest saved analysis measurements and connection state.
+- **Connections** — test an Atlas URI, browse databases/collections, inspect
+  indexes, and disconnect.
+- **Workbench** — execute supported read-only structured JSON queries and run
+  actual `executionStats` analysis.
+- **History** — inspect, sort, paginate, compare, and delete owned reports.
+
+The workbench uses a structured JSON editor field (not arbitrary shell or
+JavaScript). The server remains the source of validation and result limits.
+
 ## Environment variables
 
 ### `client/.env`

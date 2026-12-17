@@ -33,6 +33,12 @@ Production build for the frontend:
 npm --prefix client run build
 ```
 
+Run frontend utility tests:
+
+```bash
+npm --prefix client test
+```
+
 The client uses React Router and calls the API configured by `VITE_API_URL`.
 Use an `http://` URL locally and the deployed HTTPS API URL in production.
 Register or sign in against the real API; the JWT is held in browser local
@@ -47,6 +53,9 @@ The authenticated interface includes:
 - **Workbench** — execute supported read-only structured JSON queries and run
   actual `executionStats` analysis.
 - **History** — inspect, sort, paginate, compare, and delete owned reports.
+- **Analysis reports** — inspect measured execution metrics, plan observations,
+  potential bottlenecks, and heuristic index suggestions. Suggested index
+  commands can be copied but are never run automatically.
 
 The workbench uses Monaco for structured JSON (not arbitrary shell or
 JavaScript). **Execute** returns bounded query results, **Explain** displays the

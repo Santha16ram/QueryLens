@@ -707,7 +707,7 @@ export default function WorkbenchPage() {
                   </div>
                 )
               ) : analysis ? (
-                <AnalysisResult report={analysis} />
+                <AnalysisResult collectionName={collection} report={analysis} />
               ) : (
                 <div className="py-2">
                   <EmptyState

@@ -6,6 +6,7 @@ import ProtectedRoute from './components/layout/ProtectedRoute.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import ConnectionsPage from './pages/ConnectionsPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
+import AnalysisReportPage from './pages/AnalysisReportPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
@@ -28,6 +29,7 @@ function App() {
             <Route path="/connections" element={<ConnectionsPage />} />
             <Route path="/workbench" element={<WorkbenchPage />} />
             <Route path="/history" element={<HistoryPage />} />
+            <Route path="/history/:id" element={<AnalysisReportPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>

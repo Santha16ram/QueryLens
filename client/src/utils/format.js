@@ -16,3 +16,21 @@ export function formatDate(value) {
 export function humanizeOperation(operation) {
   return operation === 'countDocuments' ? 'Count documents' : operation;
 }
+
+export function inferScanType(executionStages = [], indexesUsed = []) {
+  const stages = executionStages
+    .filter((stage) => typeof stage === 'string')
+    .map((stage) => stage.toUpperCase());
+  const collectionScan = stages.includes('COLLSCAN');
+  const indexScan =
+    indexesUsed.length > 0 ||
+    stages.some(
+      (stage) =>
+        ['COUNT_SCAN', 'DISTINCT_SCAN', 'IDHACK'].includes(stage) || stage.endsWith('IXSCAN'),
+    );
+
+  if (collectionScan && indexScan) return 'MIXED';
+  if (collectionScan) return 'COLLSCAN';
+  if (indexScan) return 'IXSCAN';
+  return 'UNKNOWN';
+}

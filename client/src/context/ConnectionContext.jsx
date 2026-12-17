@@ -11,6 +11,7 @@ export function ConnectionProvider({ children }) {
   const [connected, setConnected] = useState(false);
   const [databases, setDatabases] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const refreshDatabases = useCallback(async () => {
     if (!token) return [];
@@ -20,6 +21,12 @@ export function ConnectionProvider({ children }) {
       setDatabases(result);
       setConnected(true);
       return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setDatabases([]);
+        setConnected(false);
+      }
+      throw error;
     } finally {
       setBusy(false);
     }
@@ -29,10 +36,12 @@ export function ConnectionProvider({ children }) {
     if (status !== 'authenticated' || !token) {
       setConnected(false);
       setDatabases([]);
+      setChecking(false);
       return;
     }
 
     let active = true;
+    setChecking(true);
     connectionApi
       .databases(token)
       .then(({ databases: result }) => {
@@ -49,6 +58,9 @@ export function ConnectionProvider({ children }) {
           setConnected(false);
           setDatabases([]);
         }
+      })
+      .finally(() => {
+        if (active) setChecking(false);
       });
 
     return () => {
@@ -61,9 +73,9 @@ export function ConnectionProvider({ children }) {
       setBusy(true);
       try {
         await connectionApi.test(token, uri);
-        setConnected(true);
         const { databases: result } = await connectionApi.databases(token);
         setDatabases(result);
+        setConnected(true);
         return result;
       } finally {
         setBusy(false);
@@ -104,6 +116,7 @@ export function ConnectionProvider({ children }) {
       connected,
       databases,
       busy,
+      checking,
       connect,
       refreshDatabases,
       listCollections,
@@ -114,6 +127,7 @@ export function ConnectionProvider({ children }) {
       connected,
       databases,
       busy,
+      checking,
       connect,
       refreshDatabases,
       listCollections,

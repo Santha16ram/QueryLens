@@ -251,8 +251,11 @@ To run the live integration test, place a test-only Atlas SRV URI in the
 ignored `server/.env` as `ATLAS_TEST_URI`, then run
 `npm --prefix server run test:atlas`. The deterministic unit/API suite runs with
 `npm --prefix server test`; the live Atlas test is kept separate from it because
-remote cluster availability is external to the test environment. Never use
-`MONGO_URI` for a target cluster; it is reserved for QueryLens application data.
+remote cluster availability is external to the test environment. It verifies
+the authenticated connection test, database and collection browsing, index
+inspection, and disconnect endpoints against the Atlas URI without printing
+credentials. Never use `MONGO_URI` for a target cluster; it is reserved for
+QueryLens application data.
 
 ## Read-only query execution
 

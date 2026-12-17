@@ -22,7 +22,9 @@ export default function Input({
         {...props}
       />
       {error ? (
-        <p className="text-xs text-rose-300">{error}</p>
+        <p className="text-xs text-rose-300" role="alert">
+          {error}
+        </p>
       ) : hint ? (
         <p className="text-xs leading-5 text-slate-500">{hint}</p>
       ) : null}

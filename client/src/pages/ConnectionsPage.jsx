@@ -14,6 +14,7 @@ export default function ConnectionsPage() {
     connected,
     databases,
     busy,
+    checking,
     connect,
     refreshDatabases,
     listCollections,
@@ -29,6 +30,7 @@ export default function ConnectionsPage() {
   const [loadingCollections, setLoadingCollections] = useState(false);
   const [loadingIndexes, setLoadingIndexes] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [connectionError, setConnectionError] = useState('');
 
   useEffect(() => {
     if (!database && databases.length) setDatabase(databases[0].name);
@@ -87,13 +89,15 @@ export default function ConnectionsPage() {
 
   async function handleConnect(event) {
     event.preventDefault();
+    const submittedUri = uri.trim();
+    setUri('');
+    setConnectionError('');
     try {
-      await connect(uri.trim());
-      setUri('');
+      await connect(submittedUri);
       setDatabase('');
       notify('Atlas connection verified. The URI is not saved in this browser.');
     } catch (error) {
-      notify(error.message, 'error');
+      setConnectionError(error.message);
     }
   }
 
@@ -131,24 +135,55 @@ export default function ConnectionsPage() {
         </p>
       </div>
 
+      <div className="grid gap-3 md:grid-cols-2">
+        <Card className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+            QueryLens application database
+          </p>
+          <p className="mt-2 text-sm leading-6 text-slate-300">
+            Stores your QueryLens account and sanitized analysis history. It is separate from the
+            database you connect below.
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-cyan-200">
+            Target Atlas database
+          </p>
+          <p className="mt-2 text-sm leading-6 text-slate-300">
+            Used for read-only exploration and query analysis. The connection URI is sent to the
+            backend, never stored in browser storage, and cleared from this form on submit.
+          </p>
+        </Card>
+      </div>
+
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#272e38] px-5 py-4">
           <div className="flex items-center gap-3">
-            <span className={`size-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+            <span
+              className={`size-2 rounded-full ${
+                checking ? 'animate-pulse bg-amber-300' : connected ? 'bg-emerald-400' : 'bg-slate-600'
+              }`}
+            />
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                {connected ? 'Atlas connection active' : 'No active connection'}
+                {checking
+                  ? 'Checking connection state'
+                  : connected
+                    ? 'Atlas connection active'
+                    : 'No active connection'}
               </h3>
               <p className="mt-1 text-xs text-slate-500">
-                {connected
-                  ? 'Connection state is temporary and lives on this API instance.'
-                  : 'Use a MongoDB Atlas SRV connection string to connect.'}
+                {checking
+                  ? 'Checking whether this API instance owns an active target connection.'
+                  : connected
+                    ? 'Active on this API instance only. Backend restarts and deployments clear the connection; reconnect as needed.'
+                    : 'Use a MongoDB Atlas SRV connection string to connect.'}
               </p>
             </div>
           </div>
           {connected && (
             <div className="flex gap-2">
-              <Button onClick={handleRefresh} size="sm" variant="secondary">
+              <Button disabled={busy} onClick={handleRefresh} size="sm" variant="secondary">
                 Refresh
               </Button>
               <Button
@@ -162,11 +197,14 @@ export default function ConnectionsPage() {
           )}
         </div>
 
-        {!connected && (
-          <form className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end" onSubmit={handleConnect}>
+        {!connected && !checking && (
+          <form
+            className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end"
+            onSubmit={handleConnect}
+          >
             <Input
               autoComplete="off"
-              hint="Accepted connections are verified by the backend. The URI is held in memory only for this form and is never placed in local storage."
+              hint="Only verified MongoDB Atlas SRV hosts are accepted. The URI clears when submitted and is never saved in browser storage."
               label="MongoDB Atlas connection string"
               name="connectionUri"
               onChange={(event) => setUri(event.target.value)}
@@ -182,7 +220,20 @@ export default function ConnectionsPage() {
         )}
       </Card>
 
-      {connected ? (
+      {connectionError && (
+        <div
+          className="rounded-md border border-rose-900/70 bg-rose-950/25 px-4 py-3 text-sm text-rose-200"
+          role="alert"
+        >
+          {connectionError}
+        </div>
+      )}
+
+      {checking ? (
+        <Card className="p-2">
+          <LoadingState label="Checking target connection" />
+        </Card>
+      ) : connected ? (
         <div className="grid gap-4 xl:grid-cols-[minmax(230px,0.7fr)_minmax(260px,0.8fr)_minmax(320px,1.2fr)]">
           <Card className="overflow-hidden">
             <div className="border-b border-[#272e38] px-4 py-3.5">

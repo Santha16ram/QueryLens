@@ -13,6 +13,11 @@ export function ConnectionProvider({ children }) {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
 
+  const markDisconnected = useCallback(() => {
+    setDatabases([]);
+    setConnected(false);
+  }, []);
+
   const refreshDatabases = useCallback(async () => {
     if (!token) return [];
     setBusy(true);
@@ -23,14 +28,13 @@ export function ConnectionProvider({ children }) {
       return result;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        setDatabases([]);
-        setConnected(false);
+        markDisconnected();
       }
       throw error;
     } finally {
       setBusy(false);
     }
-  }, [token]);
+  }, [markDisconnected, token]);
 
   useEffect(() => {
     if (status !== 'authenticated' || !token) {
@@ -73,43 +77,63 @@ export function ConnectionProvider({ children }) {
       setBusy(true);
       try {
         await connectionApi.test(token, uri);
-        const { databases: result } = await connectionApi.databases(token);
-        setDatabases(result);
         setConnected(true);
-        return result;
+        try {
+          const { databases: result } = await connectionApi.databases(token);
+          setDatabases(result);
+          return result;
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            markDisconnected();
+          }
+          throw error;
+        }
       } finally {
         setBusy(false);
       }
     },
-    [token],
+    [markDisconnected, token],
   );
 
   const listCollections = useCallback(
     async (database) => {
-      const result = await connectionApi.collections(token, database);
-      return result.collections;
+      try {
+        const result = await connectionApi.collections(token, database);
+        return result.collections;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          markDisconnected();
+        }
+        throw error;
+      }
     },
-    [token],
+    [markDisconnected, token],
   );
 
   const listIndexes = useCallback(
     async (database, collection) => {
-      const result = await connectionApi.indexes(token, database, collection);
-      return result.indexes;
+      try {
+        const result = await connectionApi.indexes(token, database, collection);
+        return result.indexes;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          markDisconnected();
+        }
+        throw error;
+      }
     },
-    [token],
+    [markDisconnected, token],
   );
 
   const disconnect = useCallback(async () => {
     setBusy(true);
     try {
       await connectionApi.disconnect(token);
-      setConnected(false);
-      setDatabases([]);
+      markDisconnected();
     } finally {
       setBusy(false);
     }
-  }, [token]);
+  }, [markDisconnected, token]);
 
   const value = useMemo(
     () => ({
@@ -117,6 +141,7 @@ export function ConnectionProvider({ children }) {
       databases,
       busy,
       checking,
+      markDisconnected,
       connect,
       refreshDatabases,
       listCollections,
@@ -128,6 +153,7 @@ export function ConnectionProvider({ children }) {
       databases,
       busy,
       checking,
+      markDisconnected,
       connect,
       refreshDatabases,
       listCollections,

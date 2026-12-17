@@ -1,7 +1,102 @@
 # QueryLens
 
-QueryLens is a MongoDB query performance analyzer. This repository contains a
-Vite/React frontend and an independently runnable Express API.
+**Analyze real MongoDB query plans. Find potential bottlenecks. Evaluate index
+ideas—with read-only safeguards.**
+
+QueryLens is a developer tool for inspecting read-only queries against MongoDB
+Atlas databases. It executes structured queries and real MongoDB
+`executionStats` explains, normalizes plan details, and offers heuristic index
+candidates. It does not create indexes or claim that a recommendation will
+improve performance.
+
+## Problem statement
+
+Application queries can become slow as data and workloads change. Developers
+need visibility into what MongoDB actually examined and which stages and
+indexes the query planner used, without relying on fabricated dashboard metrics
+or granting a tool permission to mutate their data.
+
+QueryLens connects to a developer-authorized Atlas target, runs bounded
+read-only operations, and stores only sanitized analysis summaries in its own
+application database.
+
+## Features
+
+- JWT registration, login, and authenticated routes.
+- Temporary Atlas target connections with Atlas-host and DNS checks.
+- Database, collection, and index browsing.
+- Structured JSON workbench for `find`, `countDocuments`, and read-only
+  aggregation.
+- Bounded query execution and real `executionStats` explain reports.
+- Plan stage parsing and cautious Equality-Sort-Range index candidates.
+- Owner-scoped analysis history, deletion, and factual report comparisons.
+- Copyable suggested index commands; no automatic index creation or deletion.
+
+These features are implemented in the repository. Live Atlas and deterministic
+test coverage is described in the testing sections below; production deployment
+is not considered complete until the deployment checklist is performed with
+your own Vercel, Render, and Atlas accounts.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser: React application]
+    Vercel[Vercel: static Vite frontend]
+    Render[Render: Express API]
+    AppDB[(MongoDB Atlas: QueryLens application database)]
+    Target[(MongoDB Atlas: user-selected target database)]
+
+    Browser --> Vercel
+    Vercel -->|HTTPS JSON API + JWT| Render
+    Render -->|Mongoose: users and sanitized history| AppDB
+    Render -->|MongoDB Node.js Driver: temporary, read-only sessions| Target
+```
+
+The application database and target database are separate responsibilities.
+`MONGO_URI` is used only by Mongoose for QueryLens accounts and analysis
+history. Target URIs are supplied for a session, held by the backend connection
+manager in memory, and never stored as application data or browser storage.
+
+## Technology stack
+
+| Area | Technologies |
+| --- | --- |
+| Frontend | React, Vite, JavaScript ES modules, Tailwind CSS, React Router, Monaco Editor |
+| Backend | Node.js, Express, JavaScript ES modules |
+| QueryLens data | MongoDB Atlas through Mongoose |
+| Target data | MongoDB Node.js Driver |
+| Authentication | JWT and bcrypt |
+| Deployment targets | Vercel (frontend), Render (API), MongoDB Atlas (application data) |
+
+## Folder structure
+
+```text
+client/
+  src/
+    components/{analysis,charts,common,editor,layout}/
+    context/
+    hooks/
+    pages/
+    services/
+    utils/
+  tests/
+  vercel.json
+server/
+  src/
+    analyzer/
+    config/
+    controllers/
+    middleware/
+    models/
+    routes/
+    services/
+    utils/
+    validators/
+  tests/
+render.yaml
+README.md
+```
 
 ## Requirements
 
@@ -71,51 +166,48 @@ execution, and result limits remain on the server.
 | --- | --- | --- |
 | `VITE_API_URL` | Base URL for the QueryLens API | `http://localhost:5000/api` |
 
+In Vercel, set `VITE_API_URL` to the Render service HTTPS URL ending in `/api`.
+Vite embeds this value at build time; redeploy after changing it. The frontend
+does not need database credentials or the JWT signing secret.
+
 ### `server/.env`
 
 | Variable | Description | Example |
 | --- | --- | --- |
-| `PORT` | Port used by the API server | `5000` |
+| `PORT` | Port used by the API server; Render supplies this automatically | `5000` locally |
 | `NODE_ENV` | Runtime environment | `development` |
-| `CLIENT_ORIGIN` | Exact browser origin allowed by CORS | `http://localhost:5173` |
-| `MONGO_URI` | QueryLens application database URI (users/history only) | `mongodb://127.0.0.1:27017/querylens` |
-| `JWT_SECRET` | Secret of at least 32 bytes used to sign tokens | Generate a unique secret |
+| `CLIENT_ORIGIN` | One exact frontend origin allowed by CORS, without a path or trailing slash | `http://localhost:5173` |
+| `MONGO_URI` | QueryLens application database URI (users/history only) | `mongodb://127.0.0.1:27017/querylens` locally |
+| `JWT_SECRET` | Secret of at least 32 bytes used to sign tokens | Generate a unique random secret |
 | `JWT_EXPIRES_IN` | JWT lifetime accepted by `jsonwebtoken` | `1h` |
 | `BCRYPT_SALT_ROUNDS` | bcrypt work factor (10–15) | `12` |
-| `ATLAS_TEST_URI` | Optional local-only Atlas URI for the live integration test | Leave empty unless testing |
+| `ATLAS_TEST_URI` | Optional local-only URI for live integration tests; not a production setting | Leave empty unless testing |
 
-Never commit `.env` files. The example files contain local development values
-only; replace them with deployment-specific configuration when deploying.
+`server/.env.example` contains local development values only. Never commit
+actual `.env` files or put secrets in Vercel frontend variables. Render's
+`render.yaml` generates `JWT_SECRET` and prompts for `MONGO_URI` and
+`CLIENT_ORIGIN`.
 
-## Project structure
+## API overview
 
-```text
-client/
-  src/
-    assets/
-    components/{analysis,charts,common,editor,layout}/
-    context/
-    hooks/
-    pages/
-    services/
-    utils/
-server/
-  src/
-    analyzer/
-    config/
-    controllers/
-    middleware/
-    models/
-    routes/
-    services/
-    utils/
-    validators/
-  tests/
-```
+All versioned endpoints below require a bearer token except registration and
+login. The target connection manager is temporary and server-side.
 
-The API is split between `src/app.js` (Express configuration) and
-`src/server.js` (process startup), so the application can be imported without
-starting a listener.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Render liveness health check |
+| `POST` | `/api/v1/auth/register` | Register a QueryLens user |
+| `POST` | `/api/v1/auth/login` | Authenticate and issue a JWT |
+| `GET` | `/api/v1/auth/me` | Load the authenticated profile |
+| `POST` / `GET` / `DELETE` | `/api/v1/connections/...` | Test, explore, and disconnect a target database |
+| `POST` | `/api/v1/queries/execute` | Execute a bounded read-only query |
+| `POST` | `/api/v1/queries/explain` | Return a real executionStats plan |
+| `POST` | `/api/v1/queries/analyze` | Analyze a plan and save sanitized history |
+| `GET` / `DELETE` | `/api/v1/analysis/...` | List, retrieve, compare, or delete owned reports |
+
+`src/app.js` configures Express independently of `src/server.js`, which
+validates runtime configuration, connects to the application database, and
+starts listening on Render's injected `PORT`.
 
 ## Authentication API
 
@@ -376,3 +468,158 @@ include signed metric differences, stage changes, and index usage changes.
 They do not label a query as improved: compare equivalent queries and data
 conditions, and treat lower measurements as evidence to assess rather than a
 guarantee.
+
+## Security considerations
+
+- The API accepts a single exact `CLIENT_ORIGIN`; use the production Vercel
+  origin, not `*`. Preview deployments on other origins will not pass CORS
+  unless you deliberately change the backend configuration.
+- JWTs are signed with `HS256`, require the configured issuer and audience,
+  expire, and are checked against the current user. Passwords are bcrypt
+  hashes, never returned as user fields.
+- Target connections accept Atlas SRV hostnames, check SRV/A records for
+  private or reserved IP addresses, require TLS, use connection timeouts, and
+  are not persisted. DNS validation cannot eliminate rebinding before the
+  driver's own DNS resolution; enforce outbound network policy as well.
+- Queries are structured JSON and restricted to read-only operations. Result
+  count, response bytes, pipeline stages, and execution time are bounded.
+  QueryLens never sends user-provided database commands.
+- Analysis history is owner-scoped and stores sanitized metrics, stage names,
+  index usage, and recommendations—not raw filter values, returned documents,
+  execution plans, or target credentials.
+- API rate limits use in-process memory. Production multi-instance deployments
+  require a shared rate-limit store; the supplied Render configuration
+  deliberately uses one instance.
+- Use HTTPS for deployed frontend and API. Do not put credentials in frontend
+  variables, source files, screenshots, issue reports, or logs.
+
+## Deployment guide
+
+The repository includes [render.yaml](./render.yaml)
+for the API and [vercel.json](./client/vercel.json)
+for client-side route fallback. Provider accounts, service domains, Atlas
+credentials, IP access lists, and final deployment verification must be
+configured by the operator.
+
+### 1. Prepare the MongoDB Atlas application database
+
+1. Create or choose a MongoDB Atlas cluster for QueryLens application data.
+   Keep it separate from databases users connect as analysis targets.
+2. Create a dedicated database user with the built-in `readWrite` role on the
+   QueryLens application database (for example, `querylens`) only. This is
+   needed for user and history persistence and Mongoose-managed indexes; do
+   not grant `atlasAdmin`, `root`, or cluster-wide administration.
+3. Configure Atlas Network Access to allow the Render service's outbound IP
+   addresses. Prefer static outbound IPs where available. Do not use
+   `0.0.0.0/0` for production.
+4. Keep the resulting application URI private. It belongs in Render's
+   `MONGO_URI`, including the application database name, not in Vercel or
+   `ATLAS_TEST_URI`.
+
+### 2. Create the Vercel frontend
+
+1. Import the repository into Vercel and set **Root Directory** to `client`.
+2. Use the Vite framework preset, `npm run build`, and `dist` as the output
+   directory. `client/vercel.json` sends app routes to `index.html` so React
+   Router report/history URLs work on direct loads.
+3. Deploy once and note the production origin, such as
+   `https://<your-project>.vercel.app`. At this point the frontend API URL
+   still needs to be configured before the app can use the deployed backend.
+
+### 3. Deploy the Render API
+
+1. In Render, create a Blueprint from the repository root and use `render.yaml`.
+   It defines a Node web service rooted at `server`, installs with `npm ci`,
+   starts with `npm start`, and uses `/api/health` for the Render health check.
+2. When prompted, set `CLIENT_ORIGIN` to the exact Vercel production origin:
+   scheme and host only, with no path or trailing slash.
+3. Set `MONGO_URI` to the private Atlas application database URI. Render
+   generates `JWT_SECRET`; keep it private and at least 32 bytes. The Blueprint
+   sets `NODE_ENV=production`, `JWT_EXPIRES_IN=1h`, and
+   `BCRYPT_SALT_ROUNDS=12`.
+4. Do not set a fixed `PORT`; Render injects it. The server binds to
+   `process.env.PORT` and falls back to `5000` for local development.
+5. Keep the service at one instance. Target connections are held in process
+   memory and cannot be shared across Render instances.
+6. Configure Atlas Network Access for the Render egress IPs before expecting
+   the service to pass its health check; startup connects to `MONGO_URI`
+   before listening.
+
+The Render health endpoint is `GET /api/health`. It confirms the API process is
+serving requests. The server does not begin listening until its Mongoose
+application-database connection has succeeded.
+
+### 4. Point Vercel at Render
+
+In Vercel Project Settings → Environment Variables, set **Production**
+`VITE_API_URL` to the Render HTTPS API base URL ending in `/api`, for example
+`https://<your-render-service>.onrender.com/api`. Do not include an endpoint
+suffix such as `/health` or `/v1`. Redeploy the frontend after setting or
+changing this build-time variable.
+
+The Render `CLIENT_ORIGIN` must match the Vercel production domain exactly.
+Vercel preview domains are not automatically allowed by this single-origin
+CORS configuration; use the production domain for end-to-end testing or make a
+deliberate, reviewed CORS configuration change.
+
+### 5. Configure user target databases
+
+Each user must authorize the backend to access their Atlas target cluster:
+
+- Create a dedicated Atlas database user with the built-in `read` role only on
+  the database(s) they want to analyze. Avoid write roles and administrative
+  roles.
+- The database explorer requests only authorized database names
+  (`authorizedDatabases: true`) and reads collections/index metadata. Query
+  operations are `find`, `countDocuments`, and read-only aggregation.
+- Add the Render service's outbound IPs to that target cluster's Atlas Network
+  Access list. This is configured by the target database owner; QueryLens
+  cannot override Atlas network access controls.
+- The URI is entered at the backend connection endpoint and is not saved by
+  QueryLens. A service restart clears the in-memory connection; the user must
+  reconnect.
+
+### 6. Production smoke test
+
+1. Request `https://<your-render-service>.onrender.com/api/health` and verify a
+   successful JSON health response.
+2. Register and sign in through the Vercel production site.
+3. Connect an authorized test Atlas target, browse a database/collection, and
+   inspect its indexes.
+4. Run a bounded read query, request Explain, and run Analyze. Verify the
+   history record appears, then open and compare reports.
+5. Restart/redeploy the Render service and verify the UI reports that the
+   target connection is no longer active and offers a way to reconnect.
+6. Verify the deployed API only returns the configured
+   `Access-Control-Allow-Origin` value for the Vercel production origin.
+
+## Screenshots
+
+No product screenshots are currently committed. Add current, non-sensitive
+screenshots here after deployment; do not capture connection URIs, credentials,
+private documents, or personal account data.
+
+## Known limitations
+
+- Target connections and rate-limit counters are in memory. A backend restart,
+  idle timeout, or request reaching another instance can require reconnecting.
+- The Render Blueprint intentionally configures one instance; scaling requires
+  redesigning target-connection affinity/storage and using shared rate-limit
+  storage.
+- DNS host validation and private/reserved IP checks reduce SSRF risk but do
+  not close the DNS rebinding window. Network-level egress restrictions remain
+  necessary for public deployment.
+- Explain metrics are server execution measurements, not end-to-end latency.
+- Index recommendations are heuristics, not performance guarantees. Data
+  distribution, selectivity, workload, and planner decisions matter.
+- Live Atlas tests require `ATLAS_TEST_URI` and an accessible test cluster.
+  CI/unit tests do not create or alter target indexes.
+- Deployment is not verified until provider-specific secrets, Atlas network
+  access, and production smoke tests have been completed.
+
+## Future roadmap
+
+These are ideas, not implemented features: shared/external session storage for
+horizontal scaling, distributed rate limiting, connection affinity or secure
+session brokering, richer workload-aware comparison, and operator-configurable
+network egress controls.

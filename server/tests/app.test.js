@@ -56,6 +56,7 @@ const publicResolver = {
 };
 const mockClients = [];
 const queryCalls = [];
+const databaseListCalls = [];
 
 class MockCursor {
   constructor(items) {
@@ -126,9 +127,10 @@ class MockMongoClient {
     return {
       command: async () => ({ ok: 1 }),
       admin: () => ({
-        listDatabases: async () => ({
-          databases: [{ name: 'sample' }, { name: 'analytics' }],
-        }),
+        listDatabases: async (options) => {
+          databaseListCalls.push(options);
+          return { databases: [{ name: 'sample' }, { name: 'analytics' }] };
+        },
       }),
       listCollections: (filter = {}, options = {}) => {
         if (databaseName === 'wrongdb') {
@@ -485,6 +487,10 @@ test('database, collection, and index endpoints expose read-only metadata', asyn
     { name: 'sample' },
     { name: 'analytics' },
   ]);
+  assert.deepEqual(databaseListCalls.at(-1), {
+    nameOnly: true,
+    authorizedDatabases: true,
+  });
 
   const collectionResponse = await fetch(
     `${baseUrl}/api/v1/connections/collections?database=sample`,

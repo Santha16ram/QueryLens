@@ -10,7 +10,7 @@ import LoadingState from '../components/common/LoadingState.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useConnection } from '../context/ConnectionContext.jsx';
 import { useNotifications } from '../context/NotificationContext.jsx';
-import { queryApi } from '../services/api.js';
+import { ApiError, queryApi } from '../services/api.js';
 import { formatMetric, humanizeOperation } from '../utils/format.js';
 
 const queryTemplates = {
@@ -100,6 +100,7 @@ export default function WorkbenchPage() {
     databases,
     listCollections,
     listIndexes,
+    markDisconnected,
   } = useConnection();
   const { notify } = useNotifications();
   const [database, setDatabase] = useState('');
@@ -248,6 +249,9 @@ export default function WorkbenchPage() {
       }
     } catch (error) {
       setActionError(error.message);
+      if (error instanceof ApiError && error.status === 409) {
+        markDisconnected();
+      }
     } finally {
       setActiveAction('');
     }
@@ -274,7 +278,7 @@ export default function WorkbenchPage() {
               Open connections →
             </Link>
           }
-          description="Connect to a MongoDB Atlas target before exploring collections or running a query."
+          description="Target connections are temporary and can be cleared by a backend restart or timeout. Reconnect before exploring collections or running queries."
           title="No active target connection"
         />
       </Card>

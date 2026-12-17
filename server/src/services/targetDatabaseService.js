@@ -26,7 +26,10 @@ export function createTargetDatabaseService(connectionManager) {
     listDatabases: (userId) =>
       withTargetErrorMapping(async () => {
         const client = connectionManager.getClient(userId);
-        const result = await client.db('admin').admin().listDatabases({ nameOnly: true });
+        const result = await client
+          .db('admin')
+          .admin()
+          .listDatabases({ nameOnly: true, authorizedDatabases: true });
         return result.databases.map(({ name }) => ({ name }));
       })(),
 
